@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finance Tracker</title>
+<meta name="description" content="A free, private personal-finance app for Windows. Your money stays on your PC.">
+<link rel="icon" href="demo/static/icon.svg" type="image/svg+xml">
+<style>
+:root { --bg: #f6f7f9; --card: #fff; --ink: #14181f; --ink2: #4b5563; --line: #e3e6ea; --accent: #1c5cab; --accent-ink: #fff; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0f1218; --card: #171b23; --ink: #eef1f5; --ink2: #a3acb9; --line: #262c36; --accent: #4f8fe0; --accent-ink: #0b0e13; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.wrap { max-width: 980px; margin: 0 auto; padding: 0 16px; }
+header { padding: 64px 0 32px; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 18px; }
+.brand img { width: 36px; height: 36px; }
+h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.1; margin: 28px 0 12px; letter-spacing: -0.02em; }
+.lede { font-size: 19px; color: var(--ink2); max-width: 640px; margin: 0 0 28px; }
+.cta { display: flex; gap: 12px; flex-wrap: wrap; }
+.btn { display: inline-block; padding: 12px 20px; border-radius: 10px; font-weight: 600; text-decoration: none; border: 1px solid var(--line); color: var(--ink); background: var(--card); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; padding: 24px 0 48px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+.card h2 { font-size: 17px; margin: 0 0 6px; }
+.card p { margin: 0; color: var(--ink2); font-size: 15px; }
+footer { color: var(--ink2); font-size: 14px; padding: 24px 0 48px; border-top: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="brand"><img src="demo/static/icon.svg" alt="">Finance Tracker</div>
+  <h1>Your household’s money, in one private place.</h1>
+  <p class="lede">A free app for Windows that brings your accounts, spending, budgets, places you own and retirement plan together. Everything stays on your own computer.</p>
+  <div class="cta">
+    <a class="btn primary" href="demo/">Try the live demo</a>
+    <a class="btn" href="https://github.com/kgingras/FinanceTracker-releases/releases/latest">Download for Windows (v1.47.0)</a>
+  </div>
+</header>
+<section class="grid" aria-label="What it does">
+  <div class="card"><h2>See where it goes</h2><p>Bank sync or statement import, automatic categories, spending by month, subscriptions and price rises.</p></div>
+  <div class="card"><h2>Budgets that keep up</h2><p>Monthly budgets with a running pace, alerts when a category runs high, and a recap each month.</p></div>
+  <div class="card"><h2>Homes, cabins and camps</h2><p>What each place costs, bills coming up, trips, and shared costs split with family, with year-end statements.</p></div>
+  <div class="card"><h2>Plan ahead</h2><p>Retirement projections, what-if scenarios, an emergency fund timeline, college savings and goals.</p></div>
+  <div class="card"><h2>Private by design</h2><p>No account, no cloud: your data lives on your PC. Optional encrypted backup to your own Google Drive or OneDrive.</p></div>
+  <div class="card"><h2>Free, with updates</h2><p>Install in a minute; new versions install themselves from inside the app.</p></div>
+</section>
+<footer>The demo uses a made-up household. The installer isn’t code-signed yet, so Windows asks once: More info, then Run anyway.</footer>
+</div>
+</body>
+</html>

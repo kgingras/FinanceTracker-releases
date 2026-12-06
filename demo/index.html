@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="ft-token" content="demo">
+  <meta name="ft-remote" content="0">
+  <title>Finance Tracker demo</title>
+  <link rel="icon" href="static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="static/css/app.css?v=1.47.0">
+  <script src="static/vendor/d3.min.js"></script>
+  <!-- No ?v= here: pages import "../app.js", and a different URL would load the shell twice. -->
+  <script src="static/demo/shim.js"></script>
+  <script type="module" src="static/js/app.js"></script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="main" id="main" tabindex="-1">
+      <div class="boot">Loading…</div>
+    </main>
+  </div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+</body>
+</html>
