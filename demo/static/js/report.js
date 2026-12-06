@@ -10,14 +10,18 @@ const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnima
 
 // ------------------------------------------------------------------ tailored reports
 // r = { title, sub, cols: [{ label, num }], rows: [{ cells, bold }], foot: [[...]], chart: element holding an svg, legend }
+// Text a spreadsheet would run as a formula (a bank description starting with = + - @) gets a leading ', so Excel and
+// Google Sheets show it as plain text; amounts like -45.20 or −$45 stay as they are.
+export const safeCell = (t) => { const s = String(t ?? ''); return /^[=+@\t\r]|^-(?![\d.,$ ])/.test(s) ? "'" + s : s; };
 export function reportTable(r, forCopy = false) {
-  const cell = (tag, text, i) => h(tag, { style: forCopy && r.cols[i]?.num ? { textAlign: 'right' } : null, class: r.cols[i]?.num ? 'num' : null }, text ?? '');
+  const show = (t) => (forCopy ? safeCell(t) : (t ?? ''));
+  const cell = (tag, text, i) => h(tag, { style: forCopy && r.cols[i]?.num ? { textAlign: 'right' } : null, class: r.cols[i]?.num ? 'num' : null }, show(text));
   return h('table', forCopy ? { border: '1', cellpadding: '4', style: { borderCollapse: 'collapse' } } : null,
     h('thead', h('tr', r.cols.map((c, i) => cell('th', c.label, i)))),
-    h('tbody', r.rows.map((row) => h('tr' + (row.bold ? '.b' : ''), row.cells.map((t, i) => (row.bold && forCopy ? h('td', { class: r.cols[i]?.num ? 'num' : null }, h('b', t ?? '')) : cell('td', t, i)))))),
-    r.foot && r.foot.length ? h('tfoot', r.foot.map((f) => h('tr', f.map((t, i) => (forCopy ? h('td', h('b', t ?? '')) : cell('td', t, i)))))) : null);
+    h('tbody', r.rows.map((row) => h('tr' + (row.bold ? '.b' : ''), row.cells.map((t, i) => (row.bold && forCopy ? h('td', { class: r.cols[i]?.num ? 'num' : null }, h('b', show(t))) : cell('td', t, i)))))),
+    r.foot && r.foot.length ? h('tfoot', r.foot.map((f) => h('tr', f.map((t, i) => (forCopy ? h('td', h('b', show(t))) : cell('td', t, i)))))) : null);
 }
-const tsvOf = (rows) => rows.map((row) => row.map((t) => String(t ?? '').replace(/\t|\r?\n/g, ' ').trim()).join('\t')).join('\n');
+const tsvOf = (rows) => rows.map((row) => row.map((t) => safeCell(String(t ?? '').replace(/\t|\r?\n/g, ' ').trim())).join('\t')).join('\n');
 
 async function toClipboard(html, text, what = 'Copied') {
   try {
@@ -106,7 +110,7 @@ export async function copySection(el) {
   hidden.forEach((tr) => tr.classList.add('hidden'));
   const text = [head, ...parts.map(tsvOf)].join('\n\n');
   const html = h('div', h('p', h('b', title), sub ? ` · ${sub}` : ''), parts.map((rows) => h('table', { border: '1', cellpadding: '4', style: { borderCollapse: 'collapse' } },
-    rows.map((cells, i) => h('tr', cells.map((t) => h(i === 0 ? 'th' : 'td', t))))))).outerHTML;
+    rows.map((cells, i) => h('tr', cells.map((t) => h(i === 0 ? 'th' : 'td', safeCell(t)))))))).outerHTML;
   await toClipboard(html, text, tables.length > 1 ? `Copied ${tables.length} tables` : 'Copied the table');
 }
 

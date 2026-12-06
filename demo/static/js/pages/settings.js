@@ -77,6 +77,7 @@ async function syncCard() {
         h('dt', 'Last saved from here'), h('dd', s.last_push_at ? fmt.ago(s.last_push_at) : 'never'),
         h('dt', 'Last loaded here'), h('dd', s.last_pull_at ? fmt.ago(s.last_pull_at) : 'never'),
         h('dt', 'Password stored in'), h('dd', s.password_store === 'keyring' ? 'Windows Credential Manager' : 'the app’s data folder (Credential Manager unavailable)')),
+      s.password_store && s.password_store !== 'keyring' ? h('div.callout.warn', 'Windows Credential Manager wasn’t available, so the backup password is kept in the app’s data folder, only lightly scrambled. Anyone who can open your Windows account could read it. Turn sync off and on again after restarting Windows to try Credential Manager again.') : null,
       s.last_error ? h('div.callout.warn', s.last_error) : null,
       h('div.row', syncBtn, h('span.spacer'),
         h('button.btn.danger', { on: { click: async () => {
@@ -182,6 +183,7 @@ function simplefinCard(sf) {
       h('dl.kv', h('dt', 'Status'), h('dd', h('span.chip.good', 'Connected')), h('dt', 'Last sync'), h('dd', fmt.ago(sf.last_sync)),
         h('dt', 'Last result'), h('dd', sf.last_result ? `${last.accounts} accounts · ${last.new_transactions} new · ${last.updated_transactions} updated` : '—'),
         h('dt', 'Access key stored in'), h('dd', sf.store === 'keyring' ? 'Windows Credential Manager' : 'the local database (keyring unavailable)')),
+      sf.store && sf.store !== 'keyring' ? h('div.callout.warn', 'Windows Credential Manager wasn’t available, so the read-only bank key is kept in the app’s database, only lightly scrambled. It’s left out of downloaded backup files. To move it into Credential Manager, Disconnect and connect again with a new setup token.') : null,
       (last.messages || []).length ? h('div.callout.warn', last.messages.map((x) => h('div', x))) : null,
       h('div.row', syncBtn('Sync now', false), syncBtn('Re-sync last 90 days', true), h('span.spacer'),
         h('button.btn.danger', { on: { click: async () => {
