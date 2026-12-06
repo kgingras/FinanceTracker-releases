@@ -268,10 +268,12 @@ function needsYou(d, rec, month) {
   }
   const idle = d.idle;
   if (idle && idle.total > 0 && recall('ft-idle-hidden', '') !== month) {
-    const parts = [idle.checking.idle ? `${fmt.money0(idle.checking.idle)} in checking past ${idle.checking.buffer_months === 1.5 ? '1½' : idle.checking.buffer_months} months of spending` : null,
+    const sm = idle.checking.safe;
+    const parts = [idle.checking.idle ? (sm ? `${fmt.money0(idle.checking.idle)} in checking is safe to move (it keeps your ${fmt.money0(sm.cushion)} cushion through ${fmt.date(sm.until, { month: 'short', day: 'numeric' })})`
+      : `${fmt.money0(idle.checking.idle)} in checking past ${idle.checking.buffer_months === 1.5 ? '1½' : idle.checking.buffer_months} months of spending`) : null,
       idle.fund_surplus ? `${fmt.money0(idle.fund_surplus)} in the emergency fund past its target and goals` : null].filter(Boolean);
     const el = row('piggy', 'good', [h('strong', `${fmt.money0(idle.total)} could be working harder`), `: ${parts.join(', and ')}.`],
-      'Where it could go', () => go('/whatif?idle=1'),
+      idle.checking.idle && sm ? 'Month ahead' : 'Where it could go', () => go(idle.checking.idle && sm ? '/budgets?t=ahead' : '/whatif?idle=1'),
       iconBtn('x', 'Hide until next month', () => { store('ft-idle-hidden', month); el.remove(); }));
     rows.push(el);
   }

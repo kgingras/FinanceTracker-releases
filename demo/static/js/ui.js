@@ -520,13 +520,15 @@ export function shiftMonth(ym, n) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 // ‹ October 2026 › with icon buttons, plus "This month" when looking at a past month. `path` is e.g. '/budgets'.
-export function monthNav(month, path) {
+// `ahead`: how many months past this one Next may go to (Budgets' Month ahead: 1).
+export function monthNav(month, path, { ahead = 0 } = {}) {
   const to = (m) => { location.hash = '#' + path + (m === thisMonth() ? '' : (path.includes('?') ? '&' : '?') + 'month=' + m); };
-  const isCurrent = month >= thisMonth();
+  const isLast = month >= shiftMonth(thisMonth(), ahead);
+  const isCurrent = month === thisMonth();
   return h('div.row.tight.month-nav',
     iconBtn('chevron-left', 'Previous month', () => to(shiftMonth(month, -1)), '.month-prev'),
     h('strong.month-label', fmt.month(month, true)),
-    h('button.btn.icon.sm.ghost.month-next', { type: 'button', 'aria-label': 'Next month', title: 'Next month', disabled: isCurrent, on: { click: () => to(shiftMonth(month, 1)) } }, icon('chevron-right')),
+    h('button.btn.icon.sm.ghost.month-next', { type: 'button', 'aria-label': 'Next month', title: 'Next month', disabled: isLast, on: { click: () => to(shiftMonth(month, 1)) } }, icon('chevron-right')),
     isCurrent ? null : h('button.btn.sm', { type: 'button', on: { click: () => to(thisMonth()) } }, 'This month'));
 }
 // Show the first `n` rows of a long table with a "Show all N" / "Show less" toggle (no scroll box inside the page).

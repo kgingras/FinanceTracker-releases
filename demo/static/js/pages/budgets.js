@@ -2,10 +2,29 @@ import { api } from '../api.js';
 import { h, add, clear, fmt, card, pageHead, tile, numInput, parseNum, attempt, thisMonth, toast, monthNav, busy, adorn, modal, icon, flashSaved, confirmBox } from '../ui.js';
 import { miniColumns } from '../charts.js';
 import { budgetMeter as meter, budgetLevel, LEVEL_COLOR, LEVEL_LABEL } from '../budget.js';
-import { setLeaveGuard } from '../app.js';
+import { setLeaveGuard, go } from '../app.js';
+import { renderAhead, aheadLine } from './ahead.js';
+import { shiftMonth } from '../ui.js';
+
+// Two tabs (v1.49): Budget (the monthly budgets) and Month ahead (pages/ahead.js), sharing the month picker.
+function tabs(tab, month) {
+  const to = (t) => go('/budgets' + (t === 'ahead' ? '?t=ahead' : '') + (month !== thisMonth() ? (t === 'ahead' ? '&' : '?') + 'month=' + month : ''));
+  return h('div.pill-tabs', { role: 'tablist', 'aria-label': 'Budgets sections' },
+    [['budget', 'Budget'], ['ahead', 'Month ahead']].map(([k, label]) => h('button' + (k === tab ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': String(k === tab),
+      on: { click: () => { if (k !== tab) to(k); } } }, label)));
+}
 
 export async function render(root, params) {
-  const month = params.month || thisMonth();
+  if (params.t === 'ahead') {
+    let m = params.month || thisMonth();
+    if (m > shiftMonth(thisMonth(), 1)) m = shiftMonth(thisMonth(), 1);
+    const box = h('div.stack');
+    add(root, pageHead('Budgets', 'When paychecks land and when costs reach checking, and how much is safe to move to savings.', monthNav(m, '/budgets?t=ahead', { ahead: 1 })),
+      tabs('ahead', m), box);
+    await renderAhead(box, m);
+    return;
+  }
+  const month = params.month && params.month <= thisMonth() ? params.month : thisMonth();
   const d = await api.get('/budgets?month=' + month);
   const rows = d.rows;
   const inputs = new Map();
@@ -15,6 +34,7 @@ export async function render(root, params) {
 
   const nav = monthNav(month, '/budgets');
   const planBox = h('div');
+  const aheadBox = h('div');
   const heldBox = h('div');
   const tiles = h('div.grid.cols-3');
   const chips = h('div.level-chips');
@@ -61,7 +81,8 @@ export async function render(root, params) {
 
   add(root, pageHead('Budgets', 'Monthly budgets apply to every month. Spending is netted against refunds.', nav,
     h('button.btn', { disabled: !d.avg_months, title: 'Averages use complete months only', on: { click: fillFromAverage } }, `Fill from ${avgName}`),
-    saveBtn), heldBox, planBox, tiles, card(null, {}, chips, table, tableFoot));
+    saveBtn), tabs('budget', month), aheadBox, heldBox, planBox, tiles, card(null, {}, chips, table, tableFoot));
+  aheadLine(month).then((el) => { if (el) clear(aheadBox, el); });
 
   // The plan as stacked figures: Normal month − Budgets = Planned saving; and this month's take-home − spending.
   function drawPlan(budgetTotal) {

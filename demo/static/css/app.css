@@ -1105,6 +1105,23 @@ details.guide[open] summary { margin-bottom: 6px; }
 .gs-item.done strong { color: var(--ink-2); }
 .gs-mark .icon { width: 14px; height: 14px; }
 @media (max-width: 699px) { .gs-item { flex-wrap: wrap; } }
+/* Month ahead (v1.49) */
+.ahead-figs { display: flex; flex-wrap: wrap; gap: 12px 32px; margin-bottom: 10px; }
+.ahead-list { display: flex; flex-direction: column; }
+.ahead-row { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 7px 6px; margin: 0 -6px;
+  border-bottom: 1px solid var(--grid); border-radius: 6px; font: inherit; color: inherit; background: none; border-left: 0; border-right: 0; border-top: 0; text-align: left; width: calc(100% + 12px); }
+.ahead-row:last-child { border-bottom: 0; }
+.ahead-row.expected, .ahead-sum { cursor: pointer; }
+.ahead-row.expected:hover, .ahead-sum:hover { background: var(--surface-hover); }
+.ahead-row.expected .ahead-name, .ahead-row.expected .ahead-amt { color: var(--ink-2); }
+.ahead-row.expected .ahead-amt { font-style: italic; }
+.ahead-row.skipped .ahead-name, .ahead-row.skipped .ahead-amt { text-decoration: line-through; opacity: 0.6; }
+.ahead-date { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ahead-amt { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.ahead-amt.ahead-in { font-weight: 600; }
+.ahead-list .ahead-list { padding-left: 16px; }
+.ahead-low { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); font-size: 13px; color: var(--ink-2); }
+@media (max-width: 560px) { .ahead-row { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 8px; } }
 
 .demo-banner { position: sticky; top: 0; z-index: 50; background: var(--accent); color: #fff; text-align: center; font-size: 13px; padding: 6px 12px; }
 .demo-banner a { color: #fff; text-decoration: underline; }
