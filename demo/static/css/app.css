@@ -466,6 +466,10 @@ a.item:hover { background: var(--surface-hover); }
 .alert-row:last-child { border-bottom: 0; }
 .alert-row:hover { background: var(--surface-hover); }
 .alert-row .cal { width: 64px; flex: none; line-height: 1.2; }
+.late-row { align-items: flex-start; }
+.late-row:hover { background: none; }
+.late-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.warn-text { color: var(--critical-ink); }
 .seg.mini button { padding: 2px 9px; font-size: 12px; }
 .fix-list { display: flex; flex-direction: column; }
 table.t.compact td { padding-top: 5px; padding-bottom: 5px; }

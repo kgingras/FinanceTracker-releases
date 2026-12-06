@@ -155,7 +155,9 @@ export const fmt = {
   },
   month(ym, long = false) {
     const d = new Date(ym + '-15T12:00:00');
-    return d.toLocaleDateString('en-US', long ? { month: 'long', year: 'numeric' } : { month: 'short', year: '2-digit' });
+    if (long) return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    // "Nov ’26", not "Nov 26", which reads like the 26th of November
+    return `${d.toLocaleDateString('en-US', { month: 'short' })} ’${String(d.getFullYear()).slice(2)}`;
   },
   ago(iso) {
     if (!iso) return 'never';

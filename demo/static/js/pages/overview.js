@@ -291,7 +291,7 @@ function needsYou(d, rec, month) {
   }
   const cancel = rec && rec.items ? rec.items.filter((r) => r.mark === 'cancel') : [];
   if (cancel.length) {
-    rows.push(row('x', 'bad', [h('strong', `${plural(cancel.length, 'subscription')} marked Cancel`), ` still charging ${fmt.money0(cancel.reduce((s, r) => s + r.monthly, 0))} a month.`],
+    rows.push(row('x', 'bad', [h('strong', `${plural(cancel.length, 'subscription')} marked to cancel`), ` still charging ${fmt.money0(cancel.reduce((s, r) => s + r.monthly, 0))} a month.`],
       'See them', () => go('/subscriptions')));
   }
   if (!rows.length) return null;
@@ -460,7 +460,7 @@ function upcomingCard(rec) {
   return card('Coming up', { sub: items.length ? `${fmt.money0(total)} in the next ${SOON_DAYS} days` : `Next ${SOON_DAYS} days`, actions: linkAction('Subscriptions', () => go('/subscriptions')) },
     items.length ? h('div.table-wrap', h('table.t.compact', h('tbody', items.map((r) => h('tr',
       h('td.muted.small.nowrap', fmt.date(r.next, { weekday: 'short', month: 'short', day: 'numeric' })),
-      h('td', r.name, r.mark === 'cancel' ? h('span.chip.bad', { style: { marginLeft: '6px' } }, 'cancel') : null),
+      h('td', r.name, r.mark === 'cancel' ? h('span.chip.bad', { style: { marginLeft: '6px' } }, 'to cancel') : null),
       h('td.num', fmt.money(r.amount)))))))
       : empty('No recurring charges due in the next two weeks.'));
 }
