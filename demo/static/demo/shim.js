@@ -5,7 +5,7 @@
   let mock = null;
   const ready = realFetch(new URL('static/demo/mock.json', base)).then((r) => r.json()).then((m) => { mock = m; });
   const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-  const norm = (path, params) => { const q = [...params.entries()].filter(([k]) => k !== 'force').map(([k, v]) => `${k}=${v}`).sort(); return path + (q.length ? '?' + q.join('&') : ''); };
+  const norm = (path, params) => { const q = [...params.entries()].filter(([k]) => !['force', 'part', 'folders'].includes(k)).map(([k, v]) => `${k}=${v}`).sort(); return path + (q.length ? '?' + q.join('&') : ''); };
   let lastNote = 0;
   const loadedAt = Date.now();
   async function note() {

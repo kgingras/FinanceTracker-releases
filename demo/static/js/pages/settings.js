@@ -1,5 +1,5 @@
 import { api, meta, categories, invalidate } from '../api.js';
-import { h, add, clear, fmt, card, pageHead, input, numInput, parseNum, field, toast, attempt, icon, select, seg, confirmBox, categoryOptions, KIND_LABEL, BUCKET_LABEL, busy, iconBtn, adorn, reduceMotion } from '../ui.js';
+import { h, add, clear, fmt, card, pageHead, input, numInput, parseNum, field, toast, attempt, icon, select, seg, confirmBox, categoryOptions, KIND_LABEL, BUCKET_LABEL, busy, iconBtn, adorn, reduceMotion, later } from '../ui.js';
 import { refreshStatus, setTheme, getTheme, setMotion, getMotion, setTextSize, getTextSize, go, restartApp } from '../app.js';
 import { TEXT_SIZES } from '../textsize.js';
 import { onlyHereNote, googleDriveSteps, oneDriveSteps, movingSteps, backupOptions, syncFolderIn, SIMPLEFIN_URL, SIMPLEFIN_ABOUT, GDRIVE_URL } from '../backup.js';
@@ -10,10 +10,15 @@ export async function render(root, params = {}) {
   const [m, sf, ins] = await Promise.all([meta(), api.get('/simplefin/status'), api.get('/insights/settings')]);
   add(root, pageHead('Settings', `Version ${m.version}`));
   const withId = (id, el) => { el.id = id; return el; };
-  const [catCard, rulesCard] = await categoriesCards();
+  // These three ask the server for more, so each fills in when it's ready.
+  const cats = categoriesCards();
+  const sync = later(syncCard, { id: 'sec-sync', title: 'Backup & sync', height: 220 });
+  const catBox = later(async () => (await cats)[0], { id: 'sec-categories', title: 'Categories', height: 300 });
+  const ruleBox = later(async () => (await cats)[1], { id: 'sec-rules', title: 'Auto-categorize rules', height: 220 });
+  const backups = later(backupsCard, { id: 'sec-backups', title: 'Backups & moving to a new PC', height: 220 });
   const sections = h('div.stack.settings-main',
-    withId('sec-banks', simplefinCard(sf)), withId('sec-sync', await syncCard()), withId('sec-categories', catCard), withId('sec-rules', rulesCard),
-    insightsCard(ins), withId('sec-appearance', appearanceCard()), withId('sec-update', updateCard()), withId('sec-remote', remoteCard()), withId('sec-backups', await backupsCard()), withId('sec-data', dataCard(m)));
+    withId('sec-banks', simplefinCard(sf)), sync, catBox, ruleBox,
+    insightsCard(ins), withId('sec-appearance', appearanceCard()), withId('sec-update', updateCard()), withId('sec-remote', remoteCard()), backups, withId('sec-data', dataCard(m)));
   // A section list: down the left on wide screens, pill tabs on top on narrow ones. Highlights the section in view.
   const jump = (id) => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' }); };
   const nav = h('nav.settings-nav', { 'aria-label': 'Settings sections' }, SECTIONS.map(([id, label]) => h('button', { type: 'button', dataset: { target: id }, on: { click: () => jump(id) } }, label)));
@@ -24,7 +29,16 @@ export async function render(root, params = {}) {
   setTimeout(() => {
     SECTIONS.forEach(([id]) => { const el = document.getElementById(id); if (el) io.observe(el); });
     // ?show=insights (the Overview's gear) and ?show=<section> jump straight there
-    if (params.show) { const id = params.show === 'insights' ? 'insights' : `sec-${params.show}`; const el = document.getElementById(id); if (el) el.scrollIntoView({ block: 'start' }); }
+    if (!params.show) return;
+    const show = () => { const el = document.getElementById(params.show === 'insights' ? 'insights' : `sec-${params.show}`); if (el) el.scrollIntoView({ block: 'start' }); };
+    show();
+    // The cards above grow as they fill in: stay on it for a few seconds, or until you touch the page.
+    const watch = new ResizeObserver(() => { if (nav.isConnected) show(); else stop(); });
+    const touched = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    const stop = () => { watch.disconnect(); clearTimeout(timer); touched.forEach((e) => window.removeEventListener(e, stop)); };
+    const timer = setTimeout(stop, 8000);
+    touched.forEach((e) => window.addEventListener(e, stop, { passive: true }));
+    watch.observe(nav.parentElement);
   });
 }
 
@@ -52,7 +66,7 @@ function insightsCard(s) {
 }
 
 async function syncCard() {
-  const s = await api.get('/sync/status');
+  const s = await api.get('/sync/status?folders=1');
   const body = h('div.stack');
   if (s.enabled) {
     const r = s.remote;

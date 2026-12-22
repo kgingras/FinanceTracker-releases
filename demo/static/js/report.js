@@ -146,6 +146,7 @@ async function renderOffscreen(page) {
   try {
     const mod = await import(page.mod);
     await mod.render(view, {});
+    await Promise.all([...view.querySelectorAll('.later')].map((b) => b.ready)); // parts that fill in later
     await frames(); await wait(350); await frames();
     return printableClone(view);
   } catch (e) {

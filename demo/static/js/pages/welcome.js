@@ -38,7 +38,7 @@ export async function render(root, params = {}) {
   }
 
   async function fromFolder() {
-    const s = await api.get('/sync/status');
+    const s = await api.get('/sync/status?folders=1');
     const clouds = s.clouds || {};
     const base = clouds.google || clouds.onedrive;
     const folder = input({ value: syncFolderIn(base), style: { width: '100%' }, placeholder: 'G:\\My Drive\\FinanceTracker Sync' });

@@ -1,7 +1,7 @@
 // App shell: sidebar (full, icon rail, or a drawer on narrow windows), hash router, sync + quit controls,
 // theme, keyboard shortcuts and the command palette (Ctrl+K).
 import { api, invalidate, meta, REMOTE } from './api.js';
-import { h, clear, icon, toast, fmt, attempt, confirmBox, iconBtn, modal, dialogOpen, countUp, busy } from './ui.js';
+import { h, clear, pageSkeleton, icon, toast, fmt, attempt, confirmBox, iconBtn, modal, dialogOpen, countUp, busy } from './ui.js';
 import { hideTip } from './charts.js';
 import { shareMenu, addShareMenus, printDialog } from './report.js';
 import { TEXT_SIZES, applyTextSize } from './textsize.js';
@@ -36,7 +36,7 @@ export const PAGES = [
 
 // Must match config.APP_VERSION (a test checks). If the server reports another version, the app was
 // updated while it was running: the browser has the new pages but the server still runs the old code.
-export const UI_VERSION = '1.52.0';
+export const UI_VERSION = '1.53.0';
 
 const state = { sf: null, uncategorized: 0, cleanup: 0, sync: null, serverVersion: null, syncing: false, newTx: 0 };
 const banner = h('div#banner');
@@ -200,10 +200,10 @@ function renderSidebar() {
 }
 
 export async function refreshStatus() {
-  const [sf, d, sy, m, cl, up] = await Promise.allSettled([api.get('/simplefin/status'), api.get('/transactions?category_id=none&limit=1'), api.get('/sync/status'), meta(), api.get('/cleanup'),
-    api.get('/update/check?fetch=1')]);
+  // The update check asks GitHub now and then, so the sidebar doesn't wait for it.
+  api.get('/update/check?fetch=1').then((up) => { state.update = up; renderBanner(); }).catch(() => { /* next time */ });
+  const [sf, d, sy, m, cl] = await Promise.allSettled([api.get('/simplefin/status'), api.get('/transactions?category_id=none&limit=1'), api.get('/sync/status'), meta(), api.get('/cleanup')]);
   if (m.status === 'fulfilled') state.serverVersion = m.value.version;
-  if (up.status === 'fulfilled') state.update = up.value;
   if (sf.status === 'fulfilled') state.sf = sf.value;
   if (d.status === 'fulfilled') state.uncategorized = d.value.total;
   if (sy.status === 'fulfilled') state.sync = sy.value;
@@ -451,11 +451,9 @@ export async function route() {
   shownHash = location.hash;
   const seq = ++renderSeq;
   // A brand-new household (no accounts, no transactions, setup not finished) starts on the Welcome page.
-  if (!setupChecked) {
-    setupChecked = true;
-    const st = await api.get('/setup').catch(() => null);
-    if (st && !st.done && !location.hash.startsWith('#/welcome')) { location.replace('#/welcome'); return; }
-  }
+  // Asked alongside loading the page's code, so it holds nothing up.
+  const setup = setupChecked ? null : api.get('/setup').catch(() => null);
+  setupChecked = true;
   if (/^#\/(projects|areas)(\?|$)/.test(location.hash)) { location.replace('#/properties' + (location.hash.split('?')[1] ? '?' + location.hash.split('?')[1] : '')); return; } // earlier names of the Properties page
   const path = currentPath();
   const pathChanged = path !== lastPath; // month arrows etc. only change params: keep the scroll position then
@@ -465,13 +463,16 @@ export async function route() {
   main.setAttribute('aria-busy', 'true');
   const barTimer = setTimeout(progressStart, 150);
   const finish = () => { clearTimeout(barTimer); progressDone(); main.removeAttribute('aria-busy'); };
+  // If the page takes more than 120ms, its outline shows meanwhile (its own skeletonView, or the title and grey blocks).
+  let mod = null;
+  const skelTimer = pathChanged
+    ? setTimeout(() => { if (seq === renderSeq) main.replaceChildren(banner, mod && mod.skeletonView ? mod.skeletonView() : pageSkeleton(page.label)); }, 120) : null;
   try {
-    const mod = await import(page.mod);
-    if (seq !== renderSeq) { clearTimeout(barTimer); return; }
+    const [loaded, st] = await Promise.all([import(page.mod), setup]);
+    mod = loaded;
+    if (seq !== renderSeq) { clearTimeout(barTimer); clearTimeout(skelTimer); return; }
+    if (st && !st.done && path !== '/welcome') { clearTimeout(skelTimer); finish(); location.replace('#/welcome'); return; }
     const view = h('div.page' + (pathChanged ? '.enter' : ''));
-    // Slow pages (Overview, Retirement) export a skeleton: shown if the real page takes more than 120ms.
-    const skelTimer = pathChanged && mod.skeletonView
-      ? setTimeout(() => { if (seq === renderSeq) main.replaceChildren(banner, mod.skeletonView()); }, 120) : null;
     try { await mod.render(view, currentParams()); } finally { clearTimeout(skelTimer); }
     if (seq !== renderSeq) { clearTimeout(barTimer); return; }
     addShare(view, path, currentParams(), page);
@@ -489,6 +490,7 @@ export async function route() {
     while (afterRender.length) afterRender.shift()();
   } catch (e) {
     console.error(e);
+    clearTimeout(skelTimer);
     if (seq !== renderSeq) { clearTimeout(barTimer); return; }
     finish();
     main.replaceChildren(banner, h('div.page', h('div.card', h('h2', 'This page hit an error'), h('p.ink2', e.message || String(e)),

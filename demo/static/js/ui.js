@@ -455,6 +455,28 @@ export function flashSaved(el) {
 
 // A gray placeholder block while a slow page loads (no shimmer under reduced motion).
 export function skeleton(height = 16, width = '100%') { return h('div.skel', { style: { height: typeof height === 'number' ? height + 'px' : height, width } }); }
+// A stand-in for a page that's still loading: its title, and grey blocks where the content goes.
+export function pageSkeleton(title) {
+  return h('div.page', { 'aria-busy': 'true' }, h('div.page-head', h('div', h('h1', title))),
+    h('div.card', skeleton(14, '30%'), h('div', { style: { height: '14px' } }), skeleton(120)),
+    h('div.card', skeleton(14, '25%'), h('div', { style: { height: '14px' } }), skeleton(200)));
+}
+// A part of a page that comes later than the rest: grey blocks until make() (async) returns what goes there (null =
+// nothing). If it fails, only this part says so. `box.ready` settles when it's done (printing waits for it).
+export function later(make, { id = null, title = null, height = 90 } = {}) {
+  const box = h('div.later', id ? { id } : null);
+  const run = () => {
+    box.hidden = false;
+    clear(box, h('section.card', { 'aria-busy': 'true' }, title ? h('div.card-head', h('h2', title)) : null, skeleton(height)));
+    return Promise.resolve().then(make).then((el) => { clear(box, el); box.hidden = !el; }, (e) => {
+      console.error(e);
+      clear(box, card(title || 'This part didn’t load', {}, h('p.ink2', e.message || String(e)),
+        h('button.btn.sm', { type: 'button', on: { click: () => { box.ready = run(); } } }, 'Try again')));
+    });
+  };
+  box.ready = run();
+  return box;
+}
 // `report: () => ({ title, sub, cols, rows, foot, chart, legend })` gives the card's Share menu a tailored table to
 // copy and print (report.js); without it the menu copies and prints the card as it is on screen.
 export function card(title, opts = {}, ...body) {

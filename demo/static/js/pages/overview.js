@@ -1,5 +1,5 @@
 import { api, categories } from '../api.js';
-import { h, add, clear, fmt, card, tile, empty, thisMonth, monthNav, linkAction, iconBtn, icon, seg, modal, select, field, categoryOptions, attempt, skeleton, shiftMonth, todayISO } from '../ui.js';
+import { h, add, clear, fmt, card, tile, empty, thisMonth, monthNav, linkAction, iconBtn, icon, seg, modal, select, field, categoryOptions, attempt, skeleton, later, shiftMonth, todayISO } from '../ui.js';
 import { lineChart, columnChart, sparkline, hbars, legend } from '../charts.js';
 import { budgetLevel, budgetMeter, LEVEL_COLOR, LEVEL_LABEL } from '../budget.js';
 import { project, startingBalances } from '../plan.js';
@@ -36,15 +36,24 @@ export function skeletonView() {
 
 export async function render(root, params) {
   const month = params.month || thisMonth();
-  const [d, rec, setup] = await Promise.all([api.get('/dashboard?month=' + month), api.get('/recurring').catch(() => null), api.get('/setup').catch(() => null)]);
+  // All asked for at once. The numbers show as soon as they're here; the rest fills in as it comes.
+  const askChecks = () => api.get(`/dashboard?part=checks&month=${month}`);
+  let checks = askChecks();
+  const recurring = api.get('/recurring').catch(() => null);
+  checks.catch(() => { /* its card says so */ });
+  const setupAsked = api.get('/setup').catch(() => null);
+  const d = await api.get(`/dashboard?part=core&month=${month}`);
   const isCurrent = month === thisMonth();
   const nav = monthNav(month, '/');
   // Getting started (welcome.js) until every step is done or it's hidden.
-  const gsBox = h('div');
-  const stepsLeft = setup ? ['names', 'banks', 'accounts', 'backup'].some((k) => !setup.steps[k]) : false;
-  if (setup && !setup.checklist_hidden && stepsLeft) add(gsBox, gettingStarted(setup, { onHide: () => gsBox.remove() }));
+  const gsBox = h('div', { hidden: true });
+  const gsReady = setupAsked.then((setup) => {
+    const stepsLeft = setup ? ['names', 'banks', 'accounts', 'backup'].some((k) => !setup.steps[k]) : false;
+    if (setup && !setup.checklist_hidden && stepsLeft) { gsBox.hidden = false; add(gsBox, gettingStarted(setup, { onHide: () => gsBox.remove() })); }
+  });
 
   if (!d.has_data) {
+    await gsReady;
     add(root, h('div.page-head', h('div', h('div.eyebrow', greeting()), h('h1', 'Overview')), nav), gsBox,
       card('Three ways to bring in your accounts', {},
         h('div.grid.cols-3',
@@ -56,10 +65,18 @@ export async function render(root, params) {
   }
 
   const cf = d.cashflow;
-  const needs = needsYou(d, rec, month);
+  const caughtUp = h('span');
+  const needs = later(async () => {
+    const asked = checks || askChecks(); // Try again asks again
+    checks = null;
+    const [c, rec] = await Promise.all([asked, recurring]);
+    const el = needsYou({ ...d, ...c }, rec, month);
+    if (!el) add(caughtUp, h('span.caught-up', icon('check'), 'All caught up'));
+    return el;
+  }, { title: 'Needs you' });
   const recapBox = h('div'), milestoneBox = h('div'); // filled in after the page shows (see extras below)
   add(root, h('div.page-head',
-    h('div', h('div.eyebrow', greeting(), needs ? null : h('span.caught-up', icon('check'), 'All caught up')), h('h1', 'Overview'), h('div.sub.story', storyLine(month, isCurrent, cf))),
+    h('div', h('div.eyebrow', greeting(), caughtUp), h('h1', 'Overview'), h('div.sub.story', storyLine(month, isCurrent, cf))),
     nav), gsBox, recapBox);
 
   // ---- tiles: net worth leads; the month's income, spending and saving beside it. Every tile opens its page.
@@ -90,7 +107,7 @@ export async function render(root, params) {
   ));
 
   add(root, milestoneBox);
-  if (needs) add(root, needs);
+  add(root, needs);
 
   // ---- this month: cash flow + spending by category
   const cfChart = h('div');
@@ -118,7 +135,7 @@ export async function render(root, params) {
   add(root, h('div.grid.cols-2', d.income ? incomeCard(d.income, cf, month, isCurrent) : null, savingsRateCard(d.cash_series)));
 
   // ---- recent transactions + emergency fund
-  add(root, h('div.grid.span-main', recentCard(d), h('div.stack', emergencyCard(d.emergency), isCurrent && rec ? upcomingCard(rec) : null)));
+  add(root, h('div.grid.span-main', recentCard(d), h('div.stack', emergencyCard(d.emergency), isCurrent ? later(async () => { const rec = await recurring; return rec ? upcomingCard(rec) : null; }, { title: 'Coming up' }) : null)));
 
   extras(d, month, isCurrent, recapBox, milestoneBox); // not awaited: the page shows first
 }
@@ -141,7 +158,7 @@ async function extras(d, month, isCurrent, recapBox, milestoneBox) {
     const had = d.cash_series.some((s) => s.month === prev && (s.income || s.spending));
     if (had && ui.recap_seen !== prev) {
       try {
-        const [pd, pb] = await Promise.all([api.get('/dashboard?month=' + prev), api.get('/budgets?month=' + prev)]);
+        const [pd, pb] = await Promise.all([api.get('/dashboard?part=core&month=' + prev), api.get('/budgets?month=' + prev)]);
         const done = () => { ui.recap_seen = prev; save(); recapBox.replaceChildren(); };
         clear(recapBox, recapCard(prev, pd, pb, d.history || [], done));
       } catch { /* no recap this time */ }

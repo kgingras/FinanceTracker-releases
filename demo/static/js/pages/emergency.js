@@ -20,7 +20,7 @@ function fundedText(g) {
 }
 
 export async function render(root) {
-  const [dash, cfg, goals, accts, ep] = await Promise.all([api.get('/dashboard'), api.get('/settings/emergency'), api.get('/goals'), loadAccounts(true), api.get('/emergency/plan')]);
+  const [dash, cfg, goals, accts, ep] = await Promise.all([api.get('/dashboard?part=core'), api.get('/settings/emergency'), api.get('/goals'), loadAccounts(true), api.get('/emergency/plan')]);
   const ef = dash.emergency;
   cfg.target_months = cfg.target_months || [3, 6];
   const monthly = ef.monthly_expenses || 0;
