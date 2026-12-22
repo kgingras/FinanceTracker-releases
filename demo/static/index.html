@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="ft-token" content="__FT_TOKEN__">
+  <meta name="ft-remote" content="__FT_REMOTE__">
+  <title>Finance Tracker</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/app.css?v=__FT_VERSION__">
+  <script src="/static/vendor/d3.min.js"></script>
+  <!-- No ?v= here: pages import "../app.js", and a different URL would load the shell twice. -->
+  <script type="module" src="/static/js/app.js"></script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="main" id="main" tabindex="-1">
+      <div class="boot">Loading…</div>
+    </main>
+  </div>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+</body>
+</html>
