@@ -15,7 +15,7 @@
 import { api } from '../api.js';
 import { h, add, clear, fmt, card, pageHead, tile, input, numInput, parseNum, icon, select, iconBtn, undoToast, modal, field,
   confirmBox, todayISO, toast, attempt, busy, empty, limitRows, flashSaved } from '../ui.js';
-import { columnChart, legend } from '../charts.js';
+import { columnChart, legend, withTip, hideTip } from '../charts.js';
 import { go } from '../app.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -431,27 +431,42 @@ export async function render(root, params = {}) {
       h('th', { title: 'The date of the first (or next) bill. Repeating bills come every month or year from then.' }, 'First bill'),
       h('th', { title: 'How much it goes up each year; blank = the property’s' }, 'Up a year'), h('th'))),
     h('tbody', a.lines.map((l) => {
-      const save = async (el, patch) => { await attempt(() => api.patch(`/area-lines/${l.id}`, patch)); Object.assign(l, patch); flashSaved(el); };
+      // One save at a time, in order: typing a date fires a change per keystroke, and an older one must not land last.
+      let queue = Promise.resolve();
+      const save = async (el, patch) => {
+        const run = queue.then(() => attempt(() => api.patch(`/area-lines/${l.id}`, patch)));
+        queue = run.catch(() => {});
+        await run; Object.assign(l, patch); flashSaved(el);
+      };
       const name = input({ value: l.name, class: 'input sm', style: { width: '190px' }, 'aria-label': 'Bill name' });
       name.addEventListener('change', () => { if (name.value.trim()) save(name, { name: name.value.trim() }); });
       const ev = select(scheduleOptions(l), schedKey(l), { class: 'select sm', 'aria-label': 'How often' });
-      const due = h('input.input.sm', { type: 'date', value: l.due || '', disabled: l.every === 'asneeded', 'aria-label': 'First bill' });
+      const due = h('input.input.sm', { type: 'date', value: l.due || '', 'aria-label': 'First bill' });
+      // As-needed bills have no date: greyed out, and hovering says what to change (the wrapper takes the hover, a disabled input can't).
+      const dueCell = h('td');
+      const drawDue = () => {
+        due.disabled = l.every === 'asneeded';
+        hideTip();
+        clear(dueCell, due.disabled ? withTip(h('span.off-wrap', { tabindex: '0', role: 'note', 'aria-label': 'First bill is off. As-needed bills have no date. To set one, change How often to Monthly, Yearly or One time.' }, due),
+          'As-needed bills have no date', [{ value: '', name: 'To set one, change How often to Monthly, Yearly or One time.' }]) : due);
+      };
+      drawDue();
       ev.addEventListener('change', async () => {
         const patch = readSchedule(ev.value);
         if (patch.every !== 'asneeded' && !l.due) patch.due = today;
-        await save(ev, patch); due.disabled = patch.every === 'asneeded'; if (patch.due) due.value = patch.due;
+        await save(ev, patch); ev.value = schedKey(l); due.value = l.due || ''; drawDue();
       });
       const amt = numInput(amountFor(l, year, a), { kind: 'money', class: 'input num sm', style: { width: '100px' }, 'aria-label': `Amount for ${year}` });
       amt.addEventListener('change', async () => {
         const v = parseNum(amt.value) ?? 0;
         if (await attempt(() => api.patch(`/area-lines/${l.id}`, { amount: v, year }))) { l.years = { ...(l.years || {}), [year]: v }; if (year === thisYear) l.amount = v; flashSaved(amt); }
       });
-      due.addEventListener('change', () => save(due, { due: due.value || null }));
+      due.addEventListener('change', () => { if (!due.value || due.value >= '1900') save(due, { due: due.value || null }); }); // 0002, 0020...: the year is still being typed
       const kind = select(KIND_OPTIONS.map(([value, label]) => ({ value, label })), l.kind || 'cost', { class: 'select sm', 'aria-label': 'Type' });
       kind.addEventListener('change', () => save(kind, { kind: kind.value }));
       const inc = numInput(l.increase_pct ?? '', { class: 'input num sm', style: { width: '64px' }, placeholder: String(a.increase_pct ?? 3), 'aria-label': 'Yearly increase' });
       inc.addEventListener('change', () => save(inc, { increase_pct: parseNum(inc.value) }));
-      return h('tr', h('td', name), h('td', kind), h('td', ev), h('td', amt), h('td', due), h('td', h('span.row.tight', { style: { flexWrap: 'nowrap' } }, inc, h('span.muted', '%'))),
+      return h('tr', h('td', name), h('td', kind), h('td', ev), h('td', amt), dueCell, h('td', h('span.row.tight', { style: { flexWrap: 'nowrap' } }, inc, h('span.muted', '%'))),
         h('td', iconBtn('x', `Remove ${l.name}`, () => removeLine(a, l, spentBy(l.id)))));
     }))));
 
