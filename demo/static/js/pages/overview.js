@@ -302,6 +302,10 @@ function needsYou(d, rec, month) {
     rows.push(row('sync', 'warn', [h('strong', s.name), ` isn’t updating from SimpleFIN (last balance ${fmt.ago(s.sf_date)}). Reconnect it at SimpleFIN, or type the balance in for now.`],
       'Fix', () => go('/accounts?id=' + s.id)));
   }
+  for (const r of d.rmd || []) { // In retirement (v1.55): from October, or a first one put off to April 1
+    rows.push(row('clock', 'warn', [h('strong', `${r.name} still has to take ${fmt.money0(r.left)}`), ` out of retirement accounts for ${r.for_year} (the required withdrawal), by ${fmt.date(r.deadline, { month: 'long', day: 'numeric' })}`
+      + `${r.first_year && r.deadline.slice(0, 4) !== String(r.for_year) ? ' at the latest, since it’s the first one' : ''}.`], 'In retirement', () => go('/retired')));
+  }
   const stale = (d.accounts || []).filter((x) => isStale(x) && !x.sf_stalled);
   if (stale.length === 1) {
     rows.push(row('clock', 'muted', [h('strong', stale[0].name), ` balance was last updated ${fmt.ago(stale[0].balance_date)}.`], 'Update', () => go('/accounts?id=' + stale[0].id)));
@@ -396,7 +400,7 @@ function accountsCard(accounts) {
 
 // "2 paydays × your paychecks" when every employer has the same typical month, else each one spelled out.
 function paydaysPhrase(inc) {
-  const emps = inc.employers || [];
+  const emps = (inc.employers || []).filter((e) => e.kind !== 'benefit');
   const counts = [...new Set(emps.map((e) => e.typical))];
   if (counts.length === 1) return `${counts[0]} payday${counts[0] === 1 ? '' : 's'} × your paycheck${emps.length === 1 ? '' : 's'}`;
   return emps.map((e) => `${e.typical} × ${e.name}`).join(' + ');
@@ -409,31 +413,37 @@ function incomeCard(inc, cf, month, isCurrent) {
     return card('Income', { sub: fmt.month(month, true) },
       h('div.row', { style: { alignItems: 'flex-start', flexWrap: 'nowrap' } }, h('span.need-icon.muted', icon('wallet')),
         h('div', h('div', h('strong', `${fmt.money0(m.total)} came in`), isCurrent ? ' so far.' : '.'),
-          h('div.small.ink2', { style: { margin: '2px 0 10px' } }, 'Put your paychecks in the Paycheck category to see a normal month: what a typical month brings in.'),
+          h('div.small.ink2', { style: { margin: '2px 0 10px' } }, 'Put your paychecks in the Paycheck category (or Social Security and pension deposits in theirs) to see a normal month: what a typical month brings in.'),
           h('button.btn.sm', { on: { click: () => go('/cleanup') } }, 'Find them in Clean up', icon('chevron-right')))));
   }
+  const pays = (inc.employers || []).filter((e) => e.kind !== 'benefit'), benefits = (inc.employers || []).filter((e) => e.kind === 'benefit');
+  const hasPay = pays.length > 0;
   const row = (name, value, note) => h('tr', h('td', name, note ? h('span.small.muted', ' ' + note) : null), h('td.num', fmt.money0(value)));
   const table = h('table.t.compact', h('tbody',
-    row('Paychecks', m.paychecks, `(${m.paydays} payday${m.paydays === 1 ? '' : 's'}${isCurrent ? ' so far' : ''})`),
+    hasPay || m.paychecks ? row('Paychecks', m.paychecks, `(${m.paydays} payday${m.paydays === 1 ? '' : 's'}${isCurrent ? ' so far' : ''})`) : null,
+    (m.benefits || []).map((o) => row(o.name, o.amount)),
     m.other.map((o) => row(o.name, o.amount)),
     m.payroll ? row('401(k) from paychecks', m.payroll, cf.payroll_estimated ? '(estimated)' : null) : null,
     h('tr.total', h('td', h('strong', 'Total')), h('td.num', h('strong', fmt.money0(m.total))))));
-  const emps = inc.employers || [];
+  const emps = pays;
   const phrase = paydaysPhrase(inc);
-  const how = !phrase ? `Your usual paychecks (${inc.schedule}).`
+  const benefitsLine = benefits.length ? `${hasPay ? 'Plus' : 'Every month:'} ${benefits.map((e) => `${fmt.money0(e.usual)} ${e.name}`).join(' + ')}.` : null;
+  const how = !hasPay ? null : !phrase ? `Your usual paychecks (${inc.schedule}).`
     : `${phrase[0].toUpperCase()}${phrase.slice(1)}: ${emps.map((e) => `${fmt.money0(e.usual)} ${e.name} (${e.schedule})`).join(' + ')}.`
       + (emps.some((e) => e.per_year === 26 || e.per_year === 52) ? ' A few months a year have an extra payday; it shows separately.' : '');
   const extras = inc.extra_paydays || [];
   const normal = h('div', { style: { marginBottom: '10px' } },
-    h('div.small.ink2', 'Normal month from paychecks'),
+    h('div.small.ink2', benefits.length ? 'Normal month' : 'Normal month from paychecks'),
     h('div.big-num', fmt.money0(inc.normal_monthly)),
-    h('div.small.muted', how),
+    how ? h('div.small.muted', how) : null,
+    benefitsLine ? h('div.small.muted', benefitsLine) : null,
     emps.filter((e) => e.after_limit).map((e) => h('div.small', { style: { marginTop: '4px' } },
       `${e.name} paychecks have been ${fmt.money0(e.after_limit.paycheck)} since the 401(k) limit was reached on ${fmt.date(e.after_limit.since)}, with nothing taken out. The normal month uses the ${fmt.money0(e.usual)} paycheck from before; it comes back in January.`)),
     extras.length ? h('div.small', { style: { marginTop: '4px' } }, h('span.chip.good', `extra payday +${fmt.money0(inc.extra_total)}`),
       ` ${fmt.month(month, true)} has ${extras.map((x) => `${x.paydays === 1 ? 'an extra' : x.paydays + ' extra'} ${x.name} paycheck${x.paydays === 1 ? '' : 's'}`).join(' and ')} on top of the normal month.`) : null);
   return card('Income', { sub: fmt.month(month, true) }, normal, h('div.table-wrap', table),
-    h('p.small.muted', { style: { margin: '8px 0 0' } }, 'Only the Paycheck category counts toward a normal month. FSA reimbursements, gifts and bonuses are listed but kept out of it.'));
+    h('p.small.muted', { style: { margin: '8px 0 0' } }, benefits.length ? 'Paychecks and regular monthly benefits count toward a normal month. Withdrawals from savings, gifts and one-off income are listed but kept out of it.'
+      : 'Only paychecks (and regular monthly benefits, like Social Security or a pension) count toward a normal month. FSA reimbursements, gifts and bonuses are listed but kept out of it.'));
 }
 
 function savingsRateCard(series) {

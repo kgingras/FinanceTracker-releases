@@ -125,6 +125,62 @@ export function leftoverEffect(plan, start, kids = null) {
   return { total, fromLeftover: total - without };
 }
 
+// Social Security and pensions (v1.55): each person can have a monthly amount and the age it starts. Social Security (typed
+// in today's dollars) keeps up with inflation; a pension stays the same dollars unless pension_inflates is on.
+export function benefitsAt(plan, y, people = null) {
+  const y0 = Number(plan.start_year) || new Date().getFullYear();
+  const grow = (1 + pct(plan.inflation)) ** Math.max(0, y - y0);
+  let now = 0, later = 0; // a year, in year y's dollars: already started, and what's still to come times the years until it does
+  let all = 0;
+  for (const p of people || plan.people || []) {
+    const by = Number(p.birth_year) || Number((plan.people || [])[0]?.birth_year) || 1990;
+    for (const [amt, age, inflates] of [[p.ss_monthly, Number(p.ss_age) || 67, true], [p.pension_monthly, Number(p.pension_age) || Number(p.retire_age) || 65, !!p.pension_inflates]]) {
+      const v = (Number(amt) || 0) * 12 * (inflates ? grow : 1);
+      if (!(v > 0)) continue;
+      all += v;
+      const wait = by + age - y;
+      if (wait <= 0) now += v; else later += v * wait;
+    }
+  }
+  return { now, all, bridge: later };
+}
+// Whether the plan says what's spent in retirement beyond the withdrawal %: benefits, or a typed monthly amount.
+export function plansSpending(plan) {
+  return Number(plan.retirement?.spend_monthly) > 0 || (plan.people || []).some((p) => Number(p.ss_monthly) > 0 || Number(p.pension_monthly) > 0);
+}
+
+// How long the nest egg lasts, in today's dollars, one point a year for `years` years (In retirement page). `sources` = what
+// comes in a month: { monthly, kind: 'ss' | 'benefit' | 'other' (keep up with inflation), 'pension' (stays the same dollars), 'pay'
+// (for pay_years), from_year }. What they don't cover comes out of savings, plus tax_pct % of the withdrawal for tax.
+// one = from one_years on, one spouse alone: the largest Social Security stays, keep_pension % of the pensions, one_spend % of the spending.
+export function moneyLasts({ start, spend, ret, inflation = 2.5, sources = [], tax = 0, drop = false, one = false, one_years = 5,
+  keep_pension = 50, one_spend = 80, pay_years = 1, years = 30, year0 = new Date().getFullYear() }) {
+  const infl = pct(inflation), real = (1 + pct(ret)) / (1 + infl) - 1;
+  const points = [{ t: 0, balance: start, taken: 0 }];
+  let bal = start, ran = null;
+  for (let t = 0; t < years; t++) {
+    const alone = one && t >= one_years;
+    let income = 0, ss = [];
+    for (const s of sources) {
+      if (s.from_year && year0 + t < s.from_year) continue;
+      const v = (Number(s.monthly) || 0) * 12;
+      if (s.kind === 'ss') ss.push(v);
+      else if (s.kind === 'pension') income += v * (1 + infl) ** -t * (alone ? pct(keep_pension) : 1);
+      else if (s.kind === 'benefit') income += v * (alone ? pct(keep_pension) : 1);
+      else if (s.kind !== 'pay' || t < pay_years) income += v;
+    }
+    income += alone ? Math.max(0, ...ss) : ss.reduce((a, b) => a + b, 0);
+    const need = Math.max(0, spend * 12 * (alone ? pct(one_spend) : 1) - income) / (1 - Math.min(90, tax) / 100);
+    const r = drop && t === 0 ? -0.25 : real;
+    // Taken out through the year, so on average it earns half a year's return.
+    const end = bal * (1 + r) - need * (1 + r / 2);
+    if (end < 0 && ran === null) ran = t;
+    bal = ran !== null ? 0 : end;
+    points.push({ t: t + 1, balance: bal, taken: need });
+  }
+  return { points, ran };
+}
+
 export function project(plan, start, kids = null) {
   const people = plan.people || [];
   const primary = people[0] || { birth_year: 1990, retire_age: 65 };
@@ -138,6 +194,11 @@ export function project(plan, start, kids = null) {
   let bal = { pretax: start.pretax, roth: start.roth, taxable: start.taxable };
   const years = [];
   let fi = null, retireRow = null, w0 = null, retiredSince = null;
+  // Spending in retirement: the typed amount, else the share of the last pay to replace. Used once the plan has Social Security, a
+  // pension or a typed amount; older plans keep taking withdrawal_pct of the portfolio.
+  const bySpending = plansSpending(plan), typed = Number(ret.spend_monthly) > 0 ? Number(ret.spend_monthly) * 12 : null;
+  const inTarget = people.filter((p) => p.in_target !== false);
+  let lastTarget = null, ranOut = null;
 
   for (let y = y0; y <= lastYear; y++) {
     const t = y - y0;
@@ -157,11 +218,12 @@ export function project(plan, start, kids = null) {
     const roth401 = pp.reduce((s, p) => s + (p.roth401 ? p.contrib : 0), 0);
     const match = pp.reduce((s, p) => s + p.match, 0);
     const startPortfolio = (inc.pretax ? bal.pretax : 0) + (inc.roth ? bal.roth : 0) + (inc.taxable ? bal.taxable : 0);
-    const row = { year: y, age, people: pp, gross, pretaxC, roth401, match, working: anyWorking };
+    const benefits = benefitsAt(plan, y).now;
+    const row = { year: y, age, people: pp, benefits, gross, pretaxC, roth401, match, working: anyWorking };
 
     if (anyWorking) {
       // Pre-tax 401(k) money comes out before tax; Roth 401(k) money after.
-      const takeHome = (gross - (pretaxC - roth401)) * (1 - pct(plan.tax_rate)) - roth401;
+      const takeHome = (gross - (pretaxC - roth401)) * (1 - pct(plan.tax_rate)) - roth401 + benefits * (1 - pct(plan.tax_rate));
       let spend = 0, saved = 0;
       for (const e of plan.expenses || []) {
         if ((e.end_year && y > Number(e.end_year)) || (e.start_year && y < Number(e.start_year))) continue;
@@ -180,13 +242,19 @@ export function project(plan, start, kids = null) {
         taxable: (bal.taxable + saved + invested) * (1 + r.taxable),
       };
       Object.assign(row, { takeHome, spend, saved, roth, leftover, invested, unspent: leftover - invested, withdrawal: 0 });
-      const targetIncome = pp.filter((p) => p.inTarget).reduce((s, p) => s + p.salary, 0) * pct(ret.replace_pct);
+      const targetIncome = typed !== null ? typed * (1 + infl) ** t : pp.filter((p) => p.inTarget).reduce((s, p) => s + p.salary, 0) * pct(ret.replace_pct);
       row.targetIncome = targetIncome;
-      row.target = targetIncome * (Number(ret.multiple) || 25);
+      lastTarget = { y, v: targetIncome };
+      // Savings only have to cover what benefits don't, plus the years before each one starts.
+      const b = benefitsAt(plan, y, inTarget);
+      const covered = Math.min(targetIncome, b.all);
+      row.target = (targetIncome - covered) * (Number(ret.multiple) || 25) + (b.all > 0 ? b.bridge * covered / b.all : 0);
     } else {
-      // Retired: withdraw the safe-withdrawal amount, growing with inflation, proportionally from each bucket.
+      // Retired: withdraw what spending needs beyond the benefits (or the safe-withdrawal amount), growing with inflation,
+      // proportionally from each bucket.
       if (w0 === null) { w0 = startPortfolio * pct(ret.withdrawal_pct); retiredSince = y; }
-      const want = w0 * (1 + infl) ** (y - retiredSince);
+      const need = !bySpending ? null : typed !== null ? typed * (1 + infl) ** t : lastTarget ? lastTarget.v * (1 + infl) ** (y - lastTarget.y) : w0 * (1 + infl) ** (y - retiredSince) + benefits;
+      const want = need !== null ? Math.max(0, need - benefits) : w0 * (1 + infl) ** (y - retiredSince);
       const total = bal.pretax + bal.roth + bal.taxable;
       const f = total > 0 ? Math.min(1, want / total) : 0;
       bal = {
@@ -195,6 +263,8 @@ export function project(plan, start, kids = null) {
         taxable: bal.taxable * (1 - f) * (1 + r.taxable),
       };
       Object.assign(row, { takeHome: 0, spend: 0, saved: 0, roth: 0, leftover: 0, invested: 0, unspent: 0, withdrawal: want, target: null });
+      row.need = need;
+      if (ranOut === null && want > total + 1) ranOut = row;
       if (!retireRow) retireRow = years[years.length - 1] || null;
     }
     row.pretax = bal.pretax; row.rothBal = bal.roth; row.taxable = bal.taxable;
@@ -205,5 +275,5 @@ export function project(plan, start, kids = null) {
   }
   const retired = !!retireRow;
   if (!retireRow) retireRow = years[years.length - 1];
-  return { years, fi, retireRow, retired, startYear: y0 };
+  return { years, fi, retireRow, retired, already: years.length > 0 && !years[0].working, ranOut, startYear: y0 };
 }

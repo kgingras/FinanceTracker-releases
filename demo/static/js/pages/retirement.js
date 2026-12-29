@@ -3,8 +3,9 @@ import { h, add, clear, fmt, card, pageHead, linkAction, tile, input, numInput, 
 import { legend } from '../charts.js';
 import { projectionChart } from '../projchart.js';
 import { K401_LIMITS, isIrsLimit } from '../limits.js';
-import { project, leftoverInvestPct, leftoverEffect, startingBalances, snapshotPayload, employerText, k401ModeText, kidsChange } from '../plan.js';
+import { project, leftoverInvestPct, leftoverEffect, startingBalances, snapshotPayload, employerText, k401ModeText, kidsChange, plansSpending, benefitsAt } from '../plan.js';
 import { go } from '../app.js';
+import { retiredCheck } from './retired.js';
 
 const KIND_LABEL = { manual: 'Snapshot', annual: 'Yearly', whatif: 'Before What-if', spreadsheet: 'Spreadsheet' };
 
@@ -33,11 +34,11 @@ function closeGap(plan, sb, kids) {
 
 
 export async function render(root) {
-  const [plan, accts, history, actuals, snapData, kids] = await Promise.all([
+  const [plan, accts, history, actuals, snapData, kids, setup] = await Promise.all([
     api.get('/settings/plan'), loadAccounts(true), api.get('/income-history'), api.get('/retirement/actuals'), api.get('/snapshots'),
-    api.get('/kids/retirement'),
+    api.get('/kids/retirement'), api.get('/setup').catch(() => ({ names: [] })),
   ]);
-  if (!plan.people) Object.assign(plan, defaultPlan((await api.get('/setup').catch(() => ({ names: [] }))).names));
+  if (!plan.people) Object.assign(plan, defaultPlan(setup.names));
   plan.returns = plan.returns || { pretax: 7, roth: 7, taxable: 4 };
   plan.retirement = plan.retirement || { replace_pct: 75, multiple: 25, withdrawal_pct: 4 };
   plan.leftover_invest_pct = leftoverInvestPct(plan); // older plans: all of it
@@ -115,7 +116,7 @@ export async function render(root) {
   const levers = h('div.stack.tight');
   const snapBox = h('div');
   const headline = h('div.headline', { 'aria-live': 'polite' });
-  const leftoverNote = h('div');
+  const leftoverNote = h('div'), shortNote = h('div');
   let yearStep = 1; // every year, or every 5 years
   const yearSeg = seg([{ value: 1, label: 'Every year' }, { value: 5, label: 'Every 5 years' }], yearStep, (v) => { yearStep = v; recalc(); });
   yearSeg.classList.add('mini');
@@ -134,6 +135,7 @@ export async function render(root) {
       h('button.btn.sm.ghost', { on: { click: (e) => { delete plan.source_note; e.currentTarget.closest('.callout').remove(); queueSave(); } } }, 'Dismiss'))) : null,
     subnav,
     headline,
+    shortNote,
     leftoverNote,
     h('div.ret-layout',
       h('div.ret-top', tiles, chartCard),
@@ -154,7 +156,7 @@ export async function render(root) {
 
   // ------------------------------------------------------------ inputs
   function num(obj, key, opts = {}) {
-    const money = obj !== plan.returns && /^(salary|bonus|k401_limit|roth_annual|monthly|pretax|roth|taxable)$/.test(key);
+    const money = obj !== plan.returns && /^(salary|bonus|k401_limit|roth_annual|monthly|ss_monthly|pension_monthly|spend_monthly|pretax|roth|taxable)$/.test(key);
     const el = numInput(obj[key] ?? '', { class: 'input num sm', kind: money ? 'money' : undefined, style: { width: opts.w || '110px' }, 'aria-label': opts.label || key, ...(opts.placeholder ? { placeholder: opts.placeholder } : {}) });
     el.addEventListener('input', () => { obj[key] = parseNum(el.value); recalc(); queueSave(); });
     el.addEventListener('change', () => drawLevers()); // keep the Levers panel in step
@@ -237,6 +239,11 @@ export async function render(root) {
         plan.people.splice(i, 1); drawInputs(); drawLevers(); recalc(); queueSave();
         undoToast(`Removed ${p.name || 'the person'}.`, () => { plan.people.splice(Math.min(i, plan.people.length), 0, p); drawInputs(); drawLevers(); recalc(); queueSave(); });
       }) : null)))));
+    const ben = h('table.t', h('thead', h('tr', h('th', 'Person'), h('th', 'Social Security a month'), h('th', 'From age'), h('th', 'Pension a month'), h('th', 'From age'), h('th', 'Pension grows w/ inflation'))),
+      h('tbody', plan.people.map((p) => h('tr', h('td', p.name || 'Person'),
+        h('td', adorn(num(p, 'ss_monthly', { w: '100px', label: `${p.name} Social Security a month` }), '$')), h('td', num(p, 'ss_age', { w: '72px', placeholder: '67', label: `${p.name} Social Security from age` })),
+        h('td', adorn(num(p, 'pension_monthly', { w: '100px', label: `${p.name} pension a month` }), '$')), h('td', num(p, 'pension_age', { w: '72px', placeholder: String(p.retire_age || 65), label: `${p.name} pension from age` })),
+        h('td', (() => { const el = h('input', { type: 'checkbox', checked: !!p.pension_inflates, 'aria-label': `${p.name} pension grows with inflation` }); el.addEventListener('change', () => { p.pension_inflates = el.checked; recalc(); queueSave(); }); return el; })())))));
     const addP = h('button.btn.sm', { on: { click: () => { plan.people.push({ id: 'p' + Date.now(), name: 'Person', birth_year: plan.people[0]?.birth_year, salary: 0, bonus: 0, salary_growth: 3, k401_pct: 10, match_pct: 0, retire_age: 65, in_target: true }); drawInputs(); drawLevers(); recalc(); queueSave(); } } }, icon('plus'), 'Add person');
 
     const sb = startingBalances(plan, accts);
@@ -258,7 +265,8 @@ export async function render(root) {
       field('Plan starts', num(plan, 'start_year')), field('Show through age', num(plan, 'horizon_age')));
     const rule = h('div.form-grid',
       field('Target multiple (×)', num(plan.retirement, 'multiple'), '25× = the 4% rule'),
-      field('Withdrawal in retirement', pctF(plan.retirement, 'withdrawal_pct')));
+      field('Withdrawal in retirement', pctF(plan.retirement, 'withdrawal_pct'), 'Used when there’s no Social Security, pension or monthly spending here'),
+      field('Spending in retirement', adorn(num(plan.retirement, 'spend_monthly', { placeholder: 'Automatic' }), '$', '/mo'), 'In today’s dollars. Blank = the share of salary set in Levers'));
 
     for (const e of plan.expenses || []) { e.inflates = !!e.inflates; e.savings = !!e.savings; }
     const exp = h('table.t', h('thead', h('tr', h('th', 'Monthly item'), h('th.num', '$ / month'), h('th', 'Grows w/ inflation'), h('th', 'Is savings'), h('th.num', 'Ends after'), h('th'))),
@@ -286,7 +294,11 @@ export async function render(root) {
       h('div', h('div.table-wrap', exp), addE),
       kidsLine());
     clear(inputs,
+      retiredCheck(!!setup.retired, (on) => { setup.retired = on; }),
       h('div', h('h3', { style: { marginBottom: '6px' } }, 'Household'), h('div.table-wrap', ppl), addP),
+      h('div', h('h3', { style: { marginBottom: '6px' } }, 'Social Security & pensions'),
+        h('div.small.muted', { style: { marginBottom: '6px' } }, 'In today’s dollars; your estimate is on your my Social Security account at ssa.gov. Once filled in, savings only have to cover what these don’t: the target gets smaller, and in retirement the projection takes out what your spending needs instead of a fixed %.'),
+        h('div.table-wrap', ben)),
       h('div', h('h3', { style: { marginBottom: '6px' } }, 'Starting balances'), balances),
       h('div', h('h3', { style: { marginBottom: '6px' } }, 'Taxes, limits & dates'), assum),
       h('div', h('h3', { style: { marginBottom: '6px' } }, 'Retirement rule'), h('div.small.muted', { style: { marginBottom: '6px' } }, 'Retirement spending (the share of salary to replace) is in Levers.'), rule),
@@ -343,10 +355,19 @@ export async function render(root) {
       clear(headline, h('span.headline-dot.bad'), h('span', h('strong', `Short by ${fmt.compact(v(rr, rr.target - rr.portfolio))}`), ` at ${rr.age + 1}`,
         gap ? `; saving ${fmt.money0(gap)} more a month (or spending that much less) closes it.` : '.'));
     } else clear(headline);
+    // Everyone past their retirement age when the plan starts: there's no target to reach, so say how long savings last.
+    const already = res.already;
+    const startTotal = ['pretax', 'roth', 'taxable'].reduce((t, k) => t + ((plan.include || {})[k] !== false ? Number(sb[k]) || 0 : 0), 0);
+    const bySpending = plansSpending(plan);
+    const spendIs = Number(plan.retirement.spend_monthly) > 0 ? `${fmt.money0(plan.retirement.spend_monthly)} a month` : `${plan.retirement.replace_pct}% of salary`;
+    const anyBenefits = benefitsAt(plan, yrs[0].year).all > 0;
+    const targetOf = spendIs + (anyBenefits ? ', less Social Security and pensions' : '');
     clear(tiles,
-      tile({ label: 'Reach your target', value: fi ? `Age ${fi.age}` : 'Not before retiring', num: fi ? fi.age : null, format: (n) => `Age ${Math.round(n)}`, sub: fi ? `${fi.year} · ${fmt.compact(v(fi, fi.portfolio))} vs ${fmt.compact(v(fi, fi.target))} target` : `Target is ${plan.retirement.multiple}× ${plan.retirement.replace_pct}% of salary` }),
-      tile({ label: res.retired ? `Portfolio when you retire (age ${rr.age + 1})` : `Portfolio at age ${rr.age}`, value: fmt.compact(v(rr, rr.portfolio)), num: v(rr, rr.portfolio), format: fmt.compact, sub: res.retired ? `Start of ${rr.year + 1}` : `${rr.year} · extend “Show through age” to see retirement` }),
-      tile({ label: `${plan.retirement.withdrawal_pct}% withdrawal income`, value: fmt.compact(v(rr, rr.portfolio * (plan.retirement.withdrawal_pct / 100))) + '/yr', num: v(rr, rr.portfolio * (plan.retirement.withdrawal_pct / 100)), format: (n) => fmt.compact(n) + '/yr', sub: rr.targetIncome ? `Goal: ${fmt.compact(v(rr, rr.targetIncome))}/yr (${plan.retirement.replace_pct}% of salary)` : null }),
+      already ? tile({ label: 'Savings last', value: res.ranOut ? `To age ${res.ranOut.age}` : `Past age ${yrs[yrs.length - 1].age}`, sub: res.ranOut ? `Until ${res.ranOut.year}` : 'As far as this plan shows' })
+        : tile({ label: 'Reach your target', value: fi ? `Age ${fi.age}` : 'Not before retiring', num: fi ? fi.age : null, format: (n) => `Age ${Math.round(n)}`, sub: fi ? `${fi.year} · ${fmt.compact(v(fi, fi.portfolio))} vs ${fmt.compact(v(fi, fi.target))} target` : `Target is ${plan.retirement.multiple}× ${targetOf}` }),
+      already ? tile({ label: 'Portfolio at the start', value: fmt.compact(startTotal), num: startTotal, format: fmt.compact, sub: 'Today’s balances' })
+        : tile({ label: res.retired ? `Portfolio when you retire (age ${rr.age + 1})` : `Portfolio at age ${rr.age}`, value: fmt.compact(v(rr, rr.portfolio)), num: v(rr, rr.portfolio), format: fmt.compact, sub: res.retired ? `Start of ${rr.year + 1}` : `${rr.year} · extend “Show through age” to see retirement` }),
+      tile({ label: `${plan.retirement.withdrawal_pct}% withdrawal income`, value: fmt.compact(v(rr, rr.portfolio * (plan.retirement.withdrawal_pct / 100))) + '/yr', num: v(rr, rr.portfolio * (plan.retirement.withdrawal_pct / 100)), format: (n) => fmt.compact(n) + '/yr', sub: rr.targetIncome ? `Goal: ${fmt.compact(v(rr, rr.targetIncome))}/yr (${spendIs})${anyBenefits ? `, with ${fmt.compact(v(rr, benefitsAt(plan, rr.year).all))} of it from Social Security and pensions` : ''}` : null }),
       tile({ label: `Leftover invested · ${yrs[0].year}`, value: fmt.compact(yrs[0].invested) + '/yr', num: yrs[0].invested, format: (n) => fmt.compact(n) + '/yr',
         sub: yrs[0].leftover < 0 ? `Short ${fmt.compact(-yrs[0].leftover)}: taken from taxable savings`
           : `${leftoverInvestPct(plan)}% of ${fmt.compact(yrs[0].leftover)} left over · ${fmt.compact(yrs[0].unspent)} spent`, deltaDir: yrs[0].leftover < 0 ? 'down' : '' }),
@@ -359,6 +380,8 @@ export async function render(root) {
     const top = yrs.filter((y) => y.working).reduce((a, y) => (v(y, y.invested) > v(a, a.invested) ? y : a), y0r);
     const grows = v(top, top.invested) > 1.5 * Math.max(v(y0r, y0r.invested), 0);
     const bigLeftover = y0r.working && (y0r.invested > 0.1 * y0r.takeHome || share > 0.15);
+    clear(shortNote, res.ranOut ? h('div.callout.warn', h('span', h('strong', `Savings run out at ${res.ranOut.age} (${res.ranOut.year})`), ` at this spending: ${fmt.money0(v(res.ranOut, res.ranOut.need || res.ranOut.withdrawal))} a year${real ? '' : ' by then'}.`)) : null);
+    shortNote.hidden = !res.ranOut;
     leftoverNote.hidden = !bigLeftover; // hidden, so the empty box adds no gap to the page
     clear(leftoverNote, bigLeftover
       ? h('div.callout.warn', h('span', `The projection assumes leftover take-home gets invested, on top of the savings you list (${fmt.money0(y0r.saved)} a year) and your 401(k)s: ${fmt.money0(Math.max(y0r.invested, 0))} in ${y0r.year}`
@@ -394,7 +417,7 @@ export async function render(root) {
     ];
     const model = { rows, bands, actual, past: faint.map(snapLine), lines: extra,
       fiX: fi ? X(fi.year) : null, fiY: fi ? v(fi, fi.portfolio) : null, fiLabel: fi ? `Target at ${fi.age}` : '',
-      retireX: res.retired ? X(rr.year) : null, retireLabel: res.retired ? `Retire at ${rr.age + 1}` : '' };
+      retireX: res.retired && !already ? X(rr.year) : null, retireLabel: res.retired && !already ? `Retire at ${rr.age + 1}` : '' };
     if (rangeKey) chartView.range = RANGES.find((r) => r.key === rangeKey).range;
 
     chartCard.querySelector('.card-head .sub').textContent = (real ? 'In today’s dollars' : 'In future dollars') + (chartView.show.actual && actual.length && real ? ' · actuals not adjusted' : '');
@@ -404,7 +427,7 @@ export async function render(root) {
     clear(chartLegend, legend([
       { name: 'Projected portfolio', color: 'var(--accent)', kind: 'line' },
       ...(fi ? [{ name: 'Above your target', color: 'var(--good)', kind: 'line' }] : []),
-      ...(show.target ? [{ name: `Target (${plan.retirement.multiple}× ${plan.retirement.replace_pct}% of salary)`, color: 'var(--ink-2)', kind: 'line', dash: true }] : []),
+      ...(show.target ? [{ name: `Target (${plan.retirement.multiple}× ${targetOf})`, color: 'var(--ink-2)', kind: 'line', dash: true }] : []),
       ...(show.split ? bands.map((bd) => ({ name: bd.name, color: bd.color })) : []),
       ...(show.actual && actual.length ? [{ name: 'Actual 401(k) / retirement', color: 'var(--s2)', kind: 'dot' }] : []),
       ...extra.map((l) => ({ name: l.name, color: l.color, kind: 'line', dash: l.dash })),
@@ -424,7 +447,7 @@ export async function render(root) {
       }
       readNum.textContent = fmt.money0(r.total);
       const when = r.start ? `Start of ${r.year} · today’s balances`
-        : rest && res.retired ? `When you retire at ${rr.age + 1} · start of ${rr.year + 1}`
+        : rest && res.retired && !already ? `When you retire at ${rr.age + 1} · start of ${rr.year + 1}`
           : `Age ${r.age} · end of ${r.year}`;
       const i = rows.indexOf(r);
       const status = r.target !== null && show.target
@@ -445,14 +468,14 @@ export async function render(root) {
     const tb = h('tbody');
     const last = yrs[yrs.length - 1];
     for (const y of yrs) {
-      const isRetire = res.retired && y.year === rr.year, isFi = fi && y.year === fi.year;
+      const isRetire = res.retired && !already && y.year === rr.year, isFi = fi && y.year === fi.year;
       if (yearStep > 1 && (y.year - yrs[0].year) % yearStep !== 0 && !isRetire && !isFi && y !== last) continue;
       tb.append(h('tr' + (isRetire ? '.retire-row' : ''),
         h('td', y.year, isRetire ? h('span.chip.accent.row-chip', 'last working year') : null, isFi ? h('span.chip.good.row-chip', 'target reached') : null), h('td', y.age),
-        h('td.num', y.working ? fmt.money0(v(y, y.gross)) : '—'),
+        h('td.num', y.working || y.benefits ? fmt.money0(v(y, y.gross + y.benefits)) : '—'),
         h('td.num', y.working ? fmt.money0(v(y, y.pretaxC + y.match)) : '—'),
         h('td.num', y.working ? fmt.money0(v(y, y.takeHome)) : '—'),
-        h('td.num', y.working ? fmt.money0(v(y, y.spend + y.unspent)) : '—'),
+        h('td.num', y.working ? fmt.money0(v(y, y.spend + y.unspent)) : bySpending && y.need ? fmt.money0(v(y, y.need)) : '—'),
         h('td.num' + (y.leftover < 0 ? '.danger-text' : ''), y.working ? fmt.money0(v(y, y.saved + y.invested)) : fmt.money0(-v(y, y.withdrawal))),
         h('td.num', fmt.money0(v(y, y.pretax))), h('td.num', fmt.money0(v(y, y.rothBal))), h('td.num', fmt.money0(v(y, y.taxable))),
         h('td.num', h('b', fmt.money0(v(y, y.portfolio)))), h('td.num.muted', y.target ? fmt.money0(v(y, y.target)) : '')));
@@ -570,17 +593,18 @@ export async function render(root) {
 
 // ------------------------------------------------------------ compare helpers
 const FIELD_LABEL = {
-  salary: 'salary', bonus: 'bonus', salary_growth: 'raise %/yr', k401_pct: '401(k) %', match_pct: 'match %', retire_age: 'retirement age',
+  salary: 'salary', bonus: 'bonus', salary_growth: 'raise %/yr', ss_monthly: 'Social Security $/month', ss_age: 'Social Security from age', pension_monthly: 'pension $/month', pension_age: 'pension from age', pension_inflates: 'pension grows with inflation',
+  k401_pct: '401(k) %', match_pct: 'match %', retire_age: 'retirement age',
   birth_year: 'birth year', in_target: 'in target', 'returns.pretax': 'Pre-tax return %', 'returns.roth': 'Roth return %', 'returns.taxable': 'Taxable return %',
   tax_rate: 'Tax rate %', inflation: 'Inflation %', k401_limit: '401(k) limit', limit_growth: 'Limit growth %/yr', roth_annual: 'Roth contributions $/yr',
   roth_growth: 'Roth growth %/yr', start_year: 'Plan starts', horizon_age: 'Show through age', 'retirement.replace_pct': 'Retirement spending (replace %)',
-  'retirement.multiple': 'Target multiple', 'retirement.withdrawal_pct': 'Withdrawal %', 'balances.pretax': 'Manual pre-tax balance',
+  'retirement.multiple': 'Target multiple', 'retirement.withdrawal_pct': 'Withdrawal %', 'retirement.spend_monthly': 'Spending in retirement $/month', 'balances.pretax': 'Manual pre-tax balance',
   'balances.roth': 'Manual Roth balance', 'balances.taxable': 'Manual taxable balance', 'balances.use_accounts': 'Use live balances',
   monthly: '$/month', end_year: 'ends after', inflates: 'grows with inflation', savings: 'is savings',
   k401_mode: '401(k) setup', employer: 'employer money', match_rate: 'match rate %', match_cap: 'match on up to % of pay', flat_needs: 'employer needs %',
 };
 const SKIP = new Set(['id', 'source_note', 'real_dollars', 'name']);
-const MONEY = /(^|\.)(salary|bonus|k401_limit|roth_annual|pretax|roth|taxable|monthly|starting_salary|current_401k)$/;
+const MONEY = /(^|\.)(ss_monthly|pension_monthly|spend_monthly|salary|bonus|k401_limit|roth_annual|pretax|roth|taxable|monthly|starting_salary|current_401k)$/;
 const show = (v, k = '') => (v === null || v === undefined || v === '' ? '—' : typeof v === 'boolean' ? (v ? 'yes' : 'no')
   : typeof v === 'number' && MONEY.test(k) && !k.startsWith('returns.') ? fmt.money0(v) : String(v));
 

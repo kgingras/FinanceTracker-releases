@@ -1,13 +1,14 @@
 import { api, meta, categories, invalidate } from '../api.js';
 import { h, add, clear, fmt, card, pageHead, input, numInput, parseNum, field, toast, attempt, icon, select, seg, confirmBox, categoryOptions, categoryGroup, KIND_LABEL, BUCKET_LABEL, busy, iconBtn, adorn, reduceMotion, later } from '../ui.js';
 import { refreshStatus, setTheme, getTheme, setMotion, getMotion, setTextSize, getTextSize, go, restartApp } from '../app.js';
+import { retiredCheck } from './retired.js';
 import { TEXT_SIZES } from '../textsize.js';
 import { onlyHereNote, googleDriveSteps, oneDriveSteps, movingSteps, backupOptions, syncFolderIn, SIMPLEFIN_URL, SIMPLEFIN_ABOUT, GDRIVE_URL } from '../backup.js';
 
-const SECTIONS = [['sec-banks', 'Bank sync'], ['sec-sync', 'Backup & sync'], ['sec-categories', 'Categories'], ['sec-rules', 'Rules'], ['insights', 'Alerts'], ['sec-appearance', 'Appearance'], ['sec-remote', 'Use anywhere'], ['sec-backups', 'Backups'], ['sec-data', 'Your data']];
+const SECTIONS = [['sec-banks', 'Bank sync'], ['sec-sync', 'Backup & sync'], ['sec-categories', 'Categories'], ['sec-rules', 'Rules'], ['insights', 'Alerts'], ['sec-appearance', 'Appearance'], ['sec-retired', 'Retired'], ['sec-remote', 'Use anywhere'], ['sec-backups', 'Backups'], ['sec-data', 'Your data']];
 
 export async function render(root, params = {}) {
-  const [m, sf, ins] = await Promise.all([meta(), api.get('/simplefin/status'), api.get('/insights/settings')]);
+  const [m, sf, ins, setup] = await Promise.all([meta(), api.get('/simplefin/status'), api.get('/insights/settings'), api.get('/setup')]);
   add(root, pageHead('Settings', `Version ${m.version}`));
   const withId = (id, el) => { el.id = id; return el; };
   // These three ask the server for more, so each fills in when it's ready.
@@ -18,7 +19,9 @@ export async function render(root, params = {}) {
   const backups = later(backupsCard, { id: 'sec-backups', title: 'Backups & moving to a new PC', height: 220 });
   const sections = h('div.stack.settings-main',
     withId('sec-banks', simplefinCard(sf)), sync, catBox, ruleBox,
-    insightsCard(ins), withId('sec-appearance', appearanceCard()), withId('sec-update', updateCard()), withId('sec-remote', remoteCard()), backups, withId('sec-data', dataCard(m)));
+    insightsCard(ins), withId('sec-appearance', appearanceCard()),
+    withId('sec-retired', card('Retired', { sub: 'For a household living off its savings' }, retiredCheck(!!setup.retired),
+      h('p.small.muted', { style: { margin: '8px 0 0' } }, 'Follows savings accounts, withdrawals, what you spend against what comes in, required withdrawals, and how long the money lasts.'))), withId('sec-update', updateCard()), withId('sec-remote', remoteCard()), backups, withId('sec-data', dataCard(m)));
   // A section list: down the left on wide screens, pill tabs on top on narrow ones. Highlights the section in view.
   const jump = (id) => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: reduceMotion() ? 'auto' : 'smooth', block: 'start' }); };
   const nav = h('nav.settings-nav', { 'aria-label': 'Settings sections' }, SECTIONS.map(([id, label]) => h('button', { type: 'button', dataset: { target: id }, on: { click: () => jump(id) } }, label)));

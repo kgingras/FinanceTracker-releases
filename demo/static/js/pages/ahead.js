@@ -9,7 +9,9 @@ const short = (iso) => fmt.date(iso, { month: 'short', day: 'numeric' });
 const wday = (iso) => fmt.date(iso, { weekday: 'short' });
 const money = (v) => (v > 0 ? '+' : '') + fmt.money(v);
 // "until payday Jan 1" when there is a payday to wait for, else "through Jan 31"
-const keepsUntil = (f) => (f.safe.next_payday ? `until your ${short(f.safe.next_payday)} paycheck` : `through ${short(f.safe.until)}`);
+// 'paycheck', 'Social Security', 'pension': what the next regular deposit is called in a sentence
+const payWord = (l) => (!l || /^Paycheck/.test(l) ? 'paycheck' : l === 'Social Security' ? l : l.toLowerCase());
+const keepsUntil = (f) => (f.safe.next_payday ? `until your ${short(f.safe.next_payday)} ${payWord(f.safe.next_label)}` : `through ${short(f.safe.until)}`);
 
 export async function renderAhead(box, month) {
   const f = await api.get('/ahead?month=' + month);
@@ -51,7 +53,7 @@ function summaryCard(f, month, reload) {
     f.mode !== 'past' ? h('span.key', h('span.ln', { style: { background: 'var(--muted)' } }), 'Cushion') : null);
   const el = card(fmt.month(month, true) + (cur ? ' ahead' : ''), {
     sub: f.mode === 'past' ? 'What happened in checking'
-      : `Paychecks and costs as they reach checking${cur ? `, through ${short(f.view_end)} (45 days from today)` : ''}. The app never moves money.`,
+      : `${f.safe.next_label && !/^Paycheck/.test(f.safe.next_label) ? 'Regular income' : 'Paychecks'} and costs as they reach checking${cur ? `, through ${short(f.view_end)} (45 days from today)` : ''}. The app never moves money.`,
   }, top, legend, chart, actions,
   s.uncertain && f.mode !== 'past' ? h('p.small.muted', { style: { margin: 0 } }, 'Marked with ? because the bank data is behind.') : null);
   requestAnimationFrame(() => {
@@ -69,7 +71,7 @@ function summaryCard(f, month, reload) {
 }
 
 function periodCard(p, f, reload) {
-  const title = p.payday ? `${wday(p.payday.date)} ${short(p.payday.date)} · Paycheck${p.payday.rows.length > 1 ? 's' : ''} ${money(p.payday.amount)}${p.payday.expected ? ' expected' : ''}`
+  const title = p.payday ? `${wday(p.payday.date)} ${short(p.payday.date)} · ${p.payday.label} ${money(p.payday.amount)}${p.payday.expected ? ' expected' : ''}`
     : `${short(p.start)}–${short(p.end)}`;
   const list = h('div.ahead-list');
   if (p.payday) for (const r of p.payday.rows) add(list, row(r, f, reload));
@@ -89,7 +91,7 @@ function periodCard(p, f, reload) {
     h('span.ahead-amt', '~' + fmt.money(p.everyday.amount))));
   }
   if (!list.children.length) add(list, h('p.small.muted', { style: { margin: '4px 0' } }, 'Nothing expected.'));
-  const low = p.low ? h('div.ahead-low', icon('arrow-down-right'), `Lowest ${p.payday || p.end < f.today ? 'in this stretch' : 'before the next paycheck'}: `,
+  const low = p.low ? h('div.ahead-low', icon('arrow-down-right'), `Lowest ${p.payday || p.end < f.today ? 'in this stretch' : `before the next ${payWord(f.safe.next_label)}`}: `,
     h('strong' + (p.low.balance < f.cushion ? '.danger-text' : ''), fmt.money0(p.low.balance)), ` on ${short(p.low.date)}`) : null;
   return card(title, { sub: p.start_balance !== null ? `Checking at the start: ${fmt.money0(p.start_balance)}` : null }, list, low);
 }

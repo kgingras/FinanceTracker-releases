@@ -19,7 +19,7 @@ export async function render(root, params) {
     let m = params.month || thisMonth();
     if (m > shiftMonth(thisMonth(), 1)) m = shiftMonth(thisMonth(), 1);
     const box = h('div.stack');
-    add(root, pageHead('Budgets', 'When paychecks land and when costs reach checking, and how much is safe to move to savings.', monthNav(m, '/budgets?t=ahead', { ahead: 1 })),
+    add(root, pageHead('Budgets', 'When paychecks and other regular income land and when costs reach checking, and how much is safe to move to savings.', monthNav(m, '/budgets?t=ahead', { ahead: 1 })),
       tabs('ahead', m), box);
     await renderAhead(box, m);
     return;
@@ -93,8 +93,8 @@ export async function render(root, params) {
       h('div.plan-title', 'The plan, every month'),
       h('div.plan-eq', fig('Normal month', p.normal_monthly ? fmt.money0(p.normal_monthly) : '—'), op('−'), fig('Budgets', fmt.money0(budgetTotal)), op('='),
         fig('Planned saving', p.normal_monthly ? fmt.signed(p.normal_monthly - budgetTotal) : '—', p.normal_monthly && p.normal_monthly - budgetTotal < 0 ? '.danger-text' : '')),
-      h('div.small.muted', p.normal_monthly ? 'Normal month = your paychecks in a typical month (see Overview). Spending outside budgets comes out of the planned saving too.'
-        : 'The normal month shows once a few paychecks are in the Paycheck category.'));
+      h('div.small.muted', p.normal_monthly ? 'Normal month = your paychecks and other regular income in a typical month (see Overview). Spending outside budgets comes out of the planned saving too.'
+        : 'The normal month shows once a few paychecks are in the Paycheck category, or Social Security or pension deposits in theirs.'));
     const right = h('div.plan-side',
       h('div.plan-title', `${fmt.month(month, true)}${isCurrent ? ' so far' : ''}`),
       h('div.plan-eq', fig('Take-home', fmt.money0(p.income)), op('−'), fig('Spending', fmt.money0(p.spending)), op('='),

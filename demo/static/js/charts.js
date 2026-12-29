@@ -55,13 +55,14 @@ function observe(container, draw) {
 
 export function legend(items) {
   return h('div.legend', items.map((it) => h('span.key',
-    h(it.kind === 'line' ? 'span.ln' + (it.dash ? '.dash' : '') : it.kind === 'dot' ? 'span.dot' : 'span.sw', { style: { background: it.color } }),
+    h(it.kind === 'line' ? 'span.ln' + (it.dash ? '.dash' : '') : it.kind === 'dot' ? 'span.dot' : 'span.sw', { style: { background: it.color, '--key': it.color } }), // --key: a dashed line's own color
     it.name)));
 }
 
 // A dashed horizontal reference line with a right-aligned label (an average, a target). Same y-axis as the data.
 function refLine(g, ys, iw, r) {
   const y = Math.round(ys(r.value)) + 0.5;
+  if (y < 0 || y > ys.range()[0] + 1) return; // off the scale (a small cushion under a big balance)
   g.append('line').attr('class', 'ref-line').attr('x1', 0).attr('x2', iw).attr('y1', y).attr('y2', y);
   if (r.label) g.append('text').attr('class', 'ref-label').attr('x', iw - 2).attr('y', y - 5).attr('text-anchor', 'end').text(r.label);
 }

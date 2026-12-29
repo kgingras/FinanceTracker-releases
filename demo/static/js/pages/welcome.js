@@ -3,7 +3,7 @@
 // backup file). Also exports the Getting started checklist that Overview shows until it's done or hidden.
 import { api } from '../api.js';
 import { h, add, clear, card, input, field, toast, icon, busy } from '../ui.js';
-import { go, refreshStatus } from '../app.js';
+import { go, refreshStatus, refreshRetired } from '../app.js';
 import { restoreFromFile, syncFolderIn, googleDriveSteps, GDRIVE_URL } from '../backup.js';
 
 export async function render(root, params = {}) {
@@ -27,12 +27,14 @@ export async function render(root, params = {}) {
   function fresh() {
     const a = input({ value: st.names[0] || '', placeholder: 'e.g. Pat', autocomplete: 'given-name' });
     const b = input({ value: st.names[1] || '', placeholder: 'Leave blank if it’s just you' });
+    const ret = h('input', { type: 'checkbox' });
     const go1 = h('button.btn.primary', { type: 'button', on: { click: (e) => busy(e.currentTarget, async () => {
-      try { await api.post('/setup', { names: [a.value, b.value], done: true }); } catch (err) { toast(err.message, 'error'); return; }
+      try { await api.post('/setup', { names: [a.value, b.value], done: true }); if (ret.checked) { await api.put('/retired', { on: true }); refreshRetired(true); } } catch (err) { toast(err.message, 'error'); return; }
       await refreshStatus(); go('/');
     }) } }, 'Continue');
     clear(body, card('Who’s in your household?', { sub: 'Used for labels like “Pat’s 401(k)”. You can change this later' },
       h('div.form-grid', field('Your first name', a), field('Spouse or partner (optional)', b)),
+      params.names ? null : h('label.check', { style: { marginTop: '10px' } }, ret, 'I’m retired (or we are)'),
       h('div.row', { style: { marginTop: '12px' } }, h('button.btn.ghost', { type: 'button', on: { click: choose } }, 'Back'), h('span.spacer'), go1)));
     a.focus();
   }

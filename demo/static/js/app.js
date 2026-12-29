@@ -21,6 +21,7 @@ export const PAGES = [
   { path: '/kids', label: 'Kids & school', icon: 'kids', key: 'k', mod: './pages/kids.js' },
   { path: '/properties', label: 'Properties', icon: 'flag', key: 'j', mod: './pages/properties.js' },
   { group: 'Plan' },
+  { path: '/retired', label: 'In retirement', icon: 'sun', key: 'n', mod: './pages/retired.js', when: 'retired' }, // in the menu once "retired" is ticked
   { path: '/advisor', label: 'Advisor', icon: 'compass', key: 'v', mod: './pages/advisor.js' },
   { path: '/retirement', label: 'Retirement plan', icon: 'trend', key: 'r', mod: './pages/retirement.js' },
   { path: '/whatif', label: 'What if', icon: 'fork', key: 'w', mod: './pages/whatif.js' },
@@ -36,9 +37,9 @@ export const PAGES = [
 
 // Must match config.APP_VERSION (a test checks). If the server reports another version, the app was
 // updated while it was running: the browser has the new pages but the server still runs the old code.
-export const UI_VERSION = '1.54.0';
+export const UI_VERSION = '1.56.0';
 
-const state = { sf: null, uncategorized: 0, cleanup: 0, sync: null, serverVersion: null, syncing: false, newTx: 0 };
+const state = { retired: false, sf: null, uncategorized: 0, cleanup: 0, sync: null, serverVersion: null, syncing: false, newTx: 0 };
 const banner = h('div#banner');
 const store = (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage unavailable */ } };
 const recall = (k, fallback) => { try { return localStorage.getItem(k) || fallback; } catch { return fallback; } };
@@ -150,7 +151,7 @@ function renderSidebar() {
   const nav = h('nav.nav', { 'aria-label': 'Main' });
   for (const p of PAGES) {
     if (p.group) { nav.appendChild(h('div.nav-group', h('span', p.group))); continue; }
-    if (p.hidden) continue;
+    if (p.hidden || (p.when && !state[p.when] && cur !== p.path)) continue;
     const b = badgeFor(p);
     nav.appendChild(h('a' + (cur === p.path ? '.active' : ''), {
       href: '#' + p.path, 'aria-current': cur === p.path ? 'page' : null,
@@ -392,7 +393,11 @@ async function onHashChange() {
 
 // Copy for Claude (v1.32): pages whose data can be copied as text (claude_copy.PAGES on the server).
 const COPY_PATHS = new Set(['/', '/transactions', '/spending', '/budgets', '/subscriptions', '/accounts', '/housing', '/emergency',
-  '/kids', '/properties', '/advisor', '/retirement', '/whatif', '/equity', '/projections', '/cleanup']);
+  '/kids', '/properties', '/retired', '/advisor', '/retirement', '/whatif', '/equity', '/projections', '/cleanup']);
+
+// Whether the In retirement page is in the menu (the `retired` setting).
+export async function refreshRetired(on) { state.retired = on; renderSidebar(); }
+const copyPages = () => PAGES.filter((p) => p.path && COPY_PATHS.has(p.path) && (!p.when || state[p.when]));
 
 export async function copyForClaude(path = currentPath(), params = currentParams(), btn = null) {
   const work = async () => {
@@ -431,7 +436,7 @@ export async function copyForClaude(path = currentPath(), params = currentParams
 function addShare(view, path, params, page) {
   if (page.hidden) return; // the Welcome page has nothing to share
   const ctx = { view, path, pageLabel: page.label, canClaude: COPY_PATHS.has(path), copyForClaude: () => copyForClaude(path, params),
-    pages: PAGES.filter((p) => p.path && COPY_PATHS.has(p.path)) };
+    pages: copyPages() };
   const menu = shareMenu(ctx);
   const head = view.querySelector('.page-head');
   if (head) head.appendChild(menu);
@@ -441,7 +446,7 @@ function addShare(view, path, params, page) {
 export async function printCurrentPage() {
   const view = document.querySelector('#main > .page');
   const page = PAGES.find((p) => p.path === currentPath());
-  if (view && page) printDialog({ view, path: page.path, pageLabel: page.label, pages: PAGES.filter((p) => p.path && COPY_PATHS.has(p.path)) });
+  if (view && page) printDialog({ view, path: page.path, pageLabel: page.label, pages: copyPages() });
 }
 
 let setupChecked = false;
@@ -471,6 +476,7 @@ export async function route() {
     const [loaded, st] = await Promise.all([import(page.mod), setup]);
     mod = loaded;
     if (seq !== renderSeq) { clearTimeout(barTimer); clearTimeout(skelTimer); return; }
+    if (st && st.retired && !state.retired) refreshRetired(true);
     if (st && !st.done && path !== '/welcome') { clearTimeout(skelTimer); finish(); location.replace('#/welcome'); return; }
     const view = h('div.page' + (pathChanged ? '.enter' : ''));
     try { await mod.render(view, currentParams()); } finally { clearTimeout(skelTimer); }
