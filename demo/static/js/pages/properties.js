@@ -9,6 +9,7 @@
 // Owners tab holds owners, dated shares, balances, costs others paid and year-end statements.
 // v1.46: Trips (Overview tab; planned / live "I'm here now" / after the fact), Suggestions (Transactions tab: Accept /
 // Skip, remembered), suggest-only rules, Nearby towns (Details), and Divide into parts (one purchase across properties).
+// v1.57: rules can name one card or account, or a whole bank (rulesCard).
 // v1.47: bills have a type (KIND_OPTIONS; income bills hold money coming in) and an amount per year (`l.years`, else the
 // nearest earlier year grown by the yearly increase: `amountFor`), a monthly set-aside, Save for it (a goal), and a
 // Taxes and cost basis card (GET /api/areas/<id>/tax-summary).
@@ -674,10 +675,13 @@ export async function render(root, params = {}) {
   }
 
   // "So far this text matches 23: 4 here, 15 not tagged, 4 tagged elsewhere" (+ a warning for stores used for many places)
-  async function previewLine(pattern, a) {
-    if ((pattern || '').trim().length < 3) return h('span.muted', 'Type at least 3 letters.');
-    const p = await api.get(`/area-rules/preview?pattern=${encodeURIComponent(pattern.trim())}&area_id=${a.id}`);
-    const line = h('span.ink2', `So far this matches ${plural(p.total, 'transaction')}: ${p.here} here, ${p.untagged} not tagged, ${p.elsewhere} tagged to other properties.`);
+  // `scope`: {account_id} or {institution} for a rule about one card or a bank; the text may then be blank.
+  async function previewLine(pattern, a, scope = {}) {
+    const text = (pattern || '').trim(), whole = !text && (scope.account_id || scope.institution);
+    if (!whole && text.length < 3) return h('span.muted', 'Type at least 3 letters.');
+    const p = await api.get(`/area-rules/preview?${new URLSearchParams({ pattern: text, area_id: a.id, ...scope })}`);
+    const line = h('span.ink2', `So far this matches ${plural(p.total, 'transaction')}: ${p.here} here, ${p.untagged} not tagged, ${p.elsewhere} tagged to other properties.${p.skipped ? ` Left out: ${p.skipped} (card payments, transfers, paychecks).` : ''}`);
+    if (whole) return line;
     return p.elsewhere ? h('div.callout.warn', { style: { margin: 0 } }, line, h('div', 'Looks like a store you use for more than one place. A rule would tag every new purchase there to ', a.name, '.')) : line;
   }
 
@@ -1109,7 +1113,7 @@ export async function render(root, params = {}) {
       if (TAGS.includes(x.type)) {
         const cb = h('input', { type: 'checkbox', checked: true });
         const ok = await modal(`Link ${x.name} to ${a.name}?`, h('div.stack',
-          h('p', `From now on, every new transaction in ${x.name} is tagged to ${a.name} as it syncs (a rule for the description still wins). Use this for a card or account kept just for this place.`),
+          h('p', `From now on, every new transaction in ${x.name} is tagged to ${a.name} as it syncs (a rule with text still wins). Card payments, transfers and paychecks are left out. Use this for a card or account kept just for this place.`),
           h('label.check', cb, `Also tag its ${x.tx_count ? x.tx_count.toLocaleString('en-US') + ' ' : ''}existing transactions that aren’t tagged yet`)),
         { actions: [{ label: 'Cancel', value: false }, { label: 'Link', primary: true, value: true, enter: true }] });
         if (!ok) return;
@@ -1134,26 +1138,53 @@ export async function render(root, params = {}) {
       h('div.row.tight', { style: { marginTop: '10px', flexWrap: 'wrap' } }, pick, link));
   }
 
+  // Rules (v1.57): text in the description, one card or account, or a whole bank; text can go with either of those.
   function rulesCard(a) {
     const rs = d.rules.filter((r) => r.area_id === a.id);
-    const pat = input({ placeholder: 'Text in the description', class: 'input sm', style: { width: '220px' }, 'aria-label': 'Text in the description' });
-    const line = select(billOptions(a), '', { class: 'select sm', 'aria-label': 'Bill' });
-    const mode = select([{ value: 'tag', label: 'Tag them' }, { value: 'suggest', label: 'Suggest them' }], 'tag', { class: 'select sm', 'aria-label': 'What the rule does' });
-    const preview = h('div.small', { style: { marginTop: '6px' } });
-    let pt;
-    pat.addEventListener('input', () => { clearTimeout(pt); pt = setTimeout(async () => clear(preview, pat.value.trim() ? await previewLine(pat.value, a) : null), 250); });
-    const addBtn = h('button.btn.sm', { type: 'button', on: { click: (e) => busy(e.currentTarget, async () => {
-      const r = await attempt(() => api.post('/area-rules', { pattern: pat.value, area_id: a.id, area_line_id: line.value ? Number(line.value) : null, apply_existing: true, mode: mode.value }));
-      if (r) { toast(r.applied ? `Rule saved; ${plural(r.applied, 'not-yet-tagged transaction')} tagged now.` : mode.value === 'suggest' ? 'Rule saved. Matching purchases will show as suggestions.' : 'Rule saved.'); await reload(); }
+    const cards = accts.filter((x) => !x.archived && TAGS.includes(x.type));
+    const banks = [...new Map(cards.filter((x) => (x.institution || '').trim()).map((x) => [x.institution.trim().replace(/\s+/g, ' ').toUpperCase(), x.institution.trim()])).values()].sort();
+    const acctLabel = (x) => `${x.name}${x.type === 'checking' ? ' (checking, debit card)' : ` (${x.type_label.toLowerCase()})`}`;
+    const from = select([{ value: '', label: 'Any card or account' },
+      ...(cards.length ? [{ group: 'One card or account', options: cards.map((x) => ({ value: `a:${x.id}`, label: acctLabel(x) })) }] : []),
+      ...(banks.length ? [{ group: 'Everything at a bank', options: banks.map((b) => ({ value: `b:${b}`, label: `All ${b} cards and checking` })) }] : [])],
+    '', { class: 'select', 'aria-label': 'Card, account or bank' });
+    const pat = input({ class: 'input', 'aria-label': 'Text in the description' });
+    const line = select(billOptions(a), '', { class: 'select', 'aria-label': 'Bill' });
+    const mode = select([{ value: 'tag', label: 'Tag them' }, { value: 'suggest', label: 'Suggest them' }], 'tag', { class: 'select', 'aria-label': 'What the rule does' });
+    const old = h('input', { type: 'checkbox', checked: true });
+    const oldRow = h('label.check.hidden', old, 'Also tag the ones already here that aren’t tagged yet');
+    const preview = h('div.small');
+    const scope = () => (from.value.startsWith('a:') ? { account_id: Number(from.value.slice(2)) } : from.value.startsWith('b:') ? { institution: from.value.slice(2) } : {});
+    let pt, turn = 0;
+    const show = () => {
+      pat.placeholder = from.value ? 'Blank = everything there' : 'e.g. HOME DEPOT';
+      const on = !!(from.value || pat.value.trim());
+      oldRow.classList.toggle('hidden', !on || mode.value !== 'tag');
+      clearTimeout(pt);
+      const mine = ++turn;
+      pt = setTimeout(async () => {
+        const el = on ? await previewLine(pat.value, a, scope()) : null;
+        if (mine === turn) clear(preview, el);
+      }, 250);
+    };
+    from.addEventListener('change', show); pat.addEventListener('input', show); mode.addEventListener('change', show);
+    show();
+    const addBtn = h('button.btn', { type: 'button', on: { click: (e) => busy(e.currentTarget, async () => {
+      if (!from.value && !pat.value.trim()) { toast('Pick a card or bank, or type some text.', { kind: 'warn' }); return; }
+      const r = await attempt(() => api.post('/area-rules', { pattern: pat.value, ...scope(), area_id: a.id, area_line_id: line.value ? Number(line.value) : null, apply_existing: old.checked, mode: mode.value }));
+      if (r) { toast(r.applied ? `Rule saved; ${plural(r.applied, 'not-yet-tagged transaction')} tagged now.` : mode.value === 'suggest' ? 'Rule saved. Matching purchases will show as suggestions.' : 'Rule saved. New ones will be tagged as they come in.'); await reload(); }
     }) } }, icon('plus'), 'Add rule');
-    return card('Rules', { sub: 'Descriptions containing the text are tagged here as they come in, or offered as suggestions (for stores you use for more than one place)' },
-      rs.length ? h('div.table-wrap', h('table.t', h('thead', h('tr', h('th', 'Description contains'), h('th', 'Does'), h('th', 'Bill'), h('th'))),
-        h('tbody', rs.map((r) => h('tr', h('td', h('code', r.pattern)), h('td', r.mode === 'suggest' ? 'Suggests' : 'Tags'), h('td', r.line || h('span.muted', 'Other costs')),
-          h('td', iconBtn('x', `Remove the rule for ${r.pattern}`, async () => {
+    const where = (r) => r.account || (r.institution ? `All ${r.institution} cards and checking` : null);
+    return card('Rules', { sub: 'Tag new transactions here by card, bank or description' },
+      rs.length ? h('div.table-wrap', h('table.t', h('thead', h('tr', h('th', 'Card, account or bank'), h('th', 'Description contains'), h('th', 'Does'), h('th', 'Bill'), h('th'))),
+        h('tbody', rs.map((r) => h('tr', h('td', where(r) || h('span.muted', 'Any')), h('td', r.pattern ? h('code', r.pattern) : h('span.muted', 'Anything')), h('td', r.mode === 'suggest' ? 'Suggests' : 'Tags'), h('td', r.line || h('span.muted', 'Other costs')),
+          h('td', iconBtn('x', `Remove the rule for ${[r.pattern, where(r)].filter(Boolean).join(', ')}`, async () => {
             await attempt(() => api.del(`/area-rules/${r.id}`)); await reload();
-            undoToast('Rule removed.', async () => { await api.post('/area-rules', { pattern: r.pattern, area_id: r.area_id, area_line_id: r.line_id, apply_existing: false, mode: r.mode }); await reload(); });
-          }))))))) : h('p.muted', 'No rules yet. When you tag transactions, tick “Also tag new transactions with this description”, or add one here.'),
-      h('div.row.tight', { style: { flexWrap: 'wrap', marginTop: '10px' } }, pat, mode, line, addBtn), preview);
+            undoToast('Rule removed. What it tagged stays tagged.', async () => { await api.post('/area-rules', { pattern: r.pattern, account_id: r.account_id, institution: r.institution, area_id: r.area_id, area_line_id: r.line_id, apply_existing: false, mode: r.mode }); await reload(); });
+          }))))))) : h('p.muted', 'No rules yet. Pick a card used only for this place, or type a store’s name.'),
+      h('div.form-grid', { style: { marginTop: '14px' } }, field('Card, account or bank', from), field('Description contains', pat), field('What to do', mode), field('Bill', line)),
+      h('div.stack.tight', { style: { marginTop: '10px' } }, preview, oldRow, h('div', addBtn)),
+      h('p.small.muted', { style: { marginBottom: 0 } }, 'If several rules fit, the most exact one wins: text first, then one card, then a whole bank. Rules for a whole card or bank skip card payments, transfers between your accounts and paychecks. Changing a tag by hand always sticks.'));
   }
 
   // ---------------- dialogs
