@@ -36,7 +36,7 @@ export const PAGES = [
 
 // Must match config.APP_VERSION (a test checks). If the server reports another version, the app was
 // updated while it was running: the browser has the new pages but the server still runs the old code.
-export const UI_VERSION = '1.53.1';
+export const UI_VERSION = '1.54.0';
 
 const state = { sf: null, uncategorized: 0, cleanup: 0, sync: null, serverVersion: null, syncing: false, newTx: 0 };
 const banner = h('div#banner');

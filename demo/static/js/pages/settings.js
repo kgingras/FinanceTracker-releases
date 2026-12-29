@@ -1,5 +1,5 @@
 import { api, meta, categories, invalidate } from '../api.js';
-import { h, add, clear, fmt, card, pageHead, input, numInput, parseNum, field, toast, attempt, icon, select, seg, confirmBox, categoryOptions, KIND_LABEL, BUCKET_LABEL, busy, iconBtn, adorn, reduceMotion, later } from '../ui.js';
+import { h, add, clear, fmt, card, pageHead, input, numInput, parseNum, field, toast, attempt, icon, select, seg, confirmBox, categoryOptions, categoryGroup, KIND_LABEL, BUCKET_LABEL, busy, iconBtn, adorn, reduceMotion, later } from '../ui.js';
 import { refreshStatus, setTheme, getTheme, setMotion, getMotion, setTextSize, getTextSize, go, restartApp } from '../app.js';
 import { TEXT_SIZES } from '../textsize.js';
 import { onlyHereNote, googleDriveSteps, oneDriveSteps, movingSteps, backupOptions, syncFolderIn, SIMPLEFIN_URL, SIMPLEFIN_ABOUT, GDRIVE_URL } from '../backup.js';
@@ -260,9 +260,8 @@ async function categoriesCards() {
   const draw = async () => {
     const [cats, rules, flowRules] = await Promise.all([categories(true), api.get('/rules'), api.get('/flow-rules')]);
     // Categories under their group, the way the category menus show them.
-    const groupOf = (c) => (c.kind === 'income' ? 'Income' : c.kind === 'saving' ? 'Saving' : c.kind === 'transfer' ? 'Moving between accounts' : c.grp);
     const groups = new Map();
-    for (const c of cats) { const g = groupOf(c); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c); }
+    for (const c of cats) { const g = categoryGroup(c); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(c); }
     const catRows = h('tbody', [...groups].flatMap(([g, list]) => [h('tr.group-row', h('td', { colspan: 4 }, g, h('span.muted', ` · ${list.length}`))),
       ...list.map((c) => h('tr',
         h('td', c.name), h('td', h('span.chip', KIND_LABEL[c.kind] || c.kind)), h('td.num.muted', c.tx_count),

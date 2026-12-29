@@ -384,10 +384,14 @@ export const BUCKET_HINT = {
   moving: 'Between your own accounts, so it isn’t counted',
 };
 
+// The heading a category sits under in menus and Settings. Income is one heading, plus one for income in retirement.
+export const categoryGroup = (c) => (c.kind === 'income' ? (c.grp === 'Retirement income' ? c.grp : 'Income')
+  : c.kind === 'saving' ? 'Saving' : c.kind === 'transfer' ? 'Moving between accounts (not counted)' : c.grp);
+
 export function categoryOptions(cats, { none = 'Uncategorized' } = {}) {
   const groups = new Map();
   for (const c of cats) {
-    const g = c.kind === 'income' ? 'Income' : c.kind === 'saving' ? 'Saving' : c.kind === 'transfer' ? 'Moving between accounts (not counted)' : c.grp;
+    const g = categoryGroup(c);
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push({ value: c.id, label: c.name });
   }

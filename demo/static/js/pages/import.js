@@ -121,6 +121,7 @@ export async function render(root) {
         } } }, 'Re-read with these columns'));
     }
 
+    const notes = h('div.stack');
     const rowsBox = h('div');
     const balBox = h('div');
     const summary = h('span.muted.small');
@@ -129,7 +130,7 @@ export async function render(root) {
     function drawRows() {
       chosen.clear();
       const rows = p.rows;
-      rows.forEach((r, i) => chosen.set(i, r.dup !== 'exact' && r.dup !== 'possible'));
+      rows.forEach((r, i) => chosen.set(i, !p.balance_only && r.dup !== 'exact' && r.dup !== 'possible'));
       const tbody = h('tbody');
       rows.forEach((r, i) => {
         const cb = h('input', { type: 'checkbox', checked: chosen.get(i), 'aria-label': 'Import this row' });
@@ -152,6 +153,11 @@ export async function render(root) {
         : empty('No transaction rows found.' + (p.balances.length ? ' You can still record the balance below.' : '')));
       drawBalances();
       updSummary();
+      // Redrawn with the rows: flipping signs can fix (or cause) a mismatch.
+      const warns = p.warnings || [];
+      notes.classList.toggle('hidden', !warns.length && !p.adds_up);
+      clear(notes, [warns.length ? h('div.callout.warn', warns.map((w) => h('div', w))) : null,
+        p.adds_up ? h('div.callout.good', 'Checked: these rows add up to the change in the statement’s own balances.') : null]);
     }
     function updSummary() {
       const n = [...chosen.values()].filter(Boolean).length;
@@ -208,14 +214,13 @@ export async function render(root) {
           h('button.btn.sm', { on: { click: () => { clear(work); setStep(0); fileInput.click(); } } }, icon('upload'), 'Import another')) })));
     }
 
-    const warn = (p.warnings || []).length ? h('div.callout.warn', p.warnings.map((w) => h('div', w))) : null;
     clear(work, card(`Review: ${p.filename}`, {
       sub: [p.kind.toUpperCase(), p.period && p.period.end ? `${p.period.start ? fmt.date(p.period.start) + ' – ' : 'through '}${fmt.date(p.period.end)}` : null, queue.length ? `${queue.length} more file(s) queued` : null].filter(Boolean).join(' · '),
       actions: [h('button.btn.sm', { on: { click: () => { opts.flip = !opts.flip; reparse(); } }, title: 'Use when charges show as deposits' }, 'Flip signs'),
         h('button.btn.sm.ghost', { on: { click: next } }, 'Skip file')],
     },
     h('div.stack',
-      warn,
+      notes,
       h('div.row', field('Account', acctSel), hint.last4 ? h('span.chip', `Statement account …${hint.last4}`) : null),
       newBox, mapBox, rowsBox, balBox,
       h('div.row', summary, h('span.spacer'), h('button.btn.primary', { on: { click: (e) => busy(e.currentTarget, commit) } }, icon('upload'), 'Import')))));
