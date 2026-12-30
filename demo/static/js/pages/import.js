@@ -9,7 +9,7 @@ export async function render(root) {
   const work = h('div.stack');
   const history = h('div');
 
-  const fileInput = h('input', { type: 'file', accept: '.csv,.ofx,.qfx,.qbo,.pdf,.txt', multiple: true, hidden: true });
+  const fileInput = h('input', { type: 'file', accept: '.csv,.tsv,.ofx,.qfx,.qbo,.pdf,.txt', multiple: true, hidden: true });
   const drop = h('div.dropzone', { tabindex: 0, role: 'button', 'aria-label': 'Choose statement files' },
     h('div.drop-icon', icon('upload')),
     h('div.drop-title', 'Drop statements here or click to choose'),
@@ -57,19 +57,22 @@ export async function render(root) {
     work, history);
 
   async function enqueue(files) {
-    for (const f of files) queue.push(f);
+    for (const file of files) queue.push({ file, section: 0 });
     if (!work.childElementCount) next();
   }
   async function next() {
-    const f = queue.shift();
-    if (!f) { clear(work); setStep(0); return; }
+    const item = queue.shift();
+    if (!item) { clear(work); setStep(0); return; }
     setStep(1);
+    const { file: f, section } = item;
     const form = new FormData();
     form.append('file', f);
-    form.append('options', '{}');
+    form.append('options', JSON.stringify({ section }));
     clear(work, card(null, {}, h('div.muted', `Reading ${f.name}…`)));
     try {
       const parsed = await api.upload('/import/parse', form);
+      // A download of several accounts (OFX) is reviewed one account at a time.
+      if (parsed.sections && !section) queue.unshift(...parsed.sections.slice(1).map((_, i) => ({ file: f, section: i + 1 })));
       preview(parsed);
     } catch (e) {
       toast(e.message, 'error');
@@ -95,7 +98,7 @@ export async function render(root) {
 
     async function reparse() {
       try {
-        const np = await api.post('/import/parse', { token: p.token, mapping: opts.mapping, flip: opts.flip, account_id: opts.account_id || null });
+        const np = await api.post('/import/parse', { token: p.token, mapping: opts.mapping, flip: opts.flip, account_id: opts.account_id || null, section: p.section || 0 });
         np.account_id = opts.account_id || np.account_id;
         Object.assign(p, np);
         drawRows();
@@ -171,7 +174,7 @@ export async function render(root) {
     function drawBalances() {
       const opts2 = p.balances.map((b, i) => h('label.check', { style: { display: 'flex' } },
         h('input', { type: 'radio', name: 'bal', checked: balChoice === i, on: { change: () => { balChoice = i; } } }),
-        h('span', h('b', fmt.money(b.balance)), ` on ${fmt.date(b.date)} `, h('span.muted.small', `“${b.label}”`))));
+        h('span', h('b', fmt.money(b.balance)), ` on ${fmt.date(b.date)} `, b.credit ? '(the card owes you) ' : null, h('span.muted.small', `“${b.label}”`))));
       clear(balBox, h('h3', { style: { margin: '14px 0 6px' } }, 'Statement balance'),
         h('div.stack', { style: { gap: '6px' } }, ...opts2,
           h('label.check', h('input', { type: 'radio', name: 'bal', checked: balChoice === -2, on: { change: () => { balChoice = -2; } } }), 'Enter it:', customDate, customBal),
@@ -215,9 +218,9 @@ export async function render(root) {
     }
 
     clear(work, card(`Review: ${p.filename}`, {
-      sub: [p.kind.toUpperCase(), p.period && p.period.end ? `${p.period.start ? fmt.date(p.period.start) + ' – ' : 'through '}${fmt.date(p.period.end)}` : null, queue.length ? `${queue.length} more file(s) queued` : null].filter(Boolean).join(' · '),
+      sub: [p.kind.toUpperCase(), p.period && p.period.end ? `${p.period.start ? fmt.date(p.period.start) + ' – ' : 'through '}${fmt.date(p.period.end)}` : null, p.sections ? `account ${p.section + 1} of ${p.sections.length} in this file: ${p.sections[p.section].name}` : null, queue.length ? `${queue.length} more to review` : null].filter(Boolean).join(' · '),
       actions: [h('button.btn.sm', { on: { click: () => { opts.flip = !opts.flip; reparse(); } }, title: 'Use when charges show as deposits' }, 'Flip signs'),
-        h('button.btn.sm.ghost', { on: { click: next } }, 'Skip file')],
+        h('button.btn.sm.ghost', { on: { click: next } }, p.sections ? 'Skip account' : 'Skip file')],
     },
     h('div.stack',
       notes,
