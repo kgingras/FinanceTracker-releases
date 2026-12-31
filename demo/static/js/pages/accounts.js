@@ -1,10 +1,19 @@
 import { api, meta, invalidate } from '../api.js';
-import { h, add, fmt, card, empty, pageHead, icon, select, input, numInput, field, modal, toast, attempt, confirmBox, parseNum, todayISO, tile, iconBtn, undoToast, adorn } from '../ui.js';
-import { lineChart, sparkline } from '../charts.js';
+import { h, add, clear, fmt, card, empty, pageHead, icon, select, input, numInput, field, modal, toast, attempt, confirmBox, parseNum, todayISO, tile, iconBtn, undoToast, adorn } from '../ui.js';
+import { lineChart, sparkline, miniTrend } from '../charts.js';
+import { netWorthCard, nwRange, rangeStart, RANGE_LABEL } from '../networth.js';
+import { groupAccounts, totalOver, changeOver } from '../sections.js';
 import { go } from '../app.js';
 
 const SOURCE = { simplefin: ['Synced', 'accent', 'sync'], import: ['Statements', '', 'upload'], manual: ['Manual', '', 'edit'] };
 const STALE_DAYS = 45;
+const FOLD_KEY = 'ft-acct-closed'; // sections folded up, on this PC
+const recall = (k, fallback) => { try { return JSON.parse(localStorage.getItem(k)) || fallback; } catch { return fallback; } };
+const RANGE_WORDS = { '6m': 'in the last 6 months', '1y': 'in the last year', all: 'since the first balance' };
+const allDebts = (accts) => accts.length > 0 && accts.every((a) => a.is_liability);
+// "+$1,200", or for a section of debts "owe $1,200 less", so paying one down doesn't read like a plus sign on a bill.
+const changeText = (v, accts) => (!allDebts(accts) ? fmt.signed(v) : Math.round(v) === 0 ? 'no change' : `owe ${fmt.money0(Math.abs(v))} ${v > 0 ? 'less' : 'more'}`);
+const changeTitle = (c, accts, range) => `Change ${RANGE_WORDS[range]}${c.added ? `, each account counted from its first balance (${c.added} started later)` : ''}`;
 // What each kind of hand-kept account does elsewhere in the app, shown under Type in the account form.
 const TYPE_HINTS = {
   retirement: 'Counts in the Retirement plan’s starting balances. Roth accounts: put “Roth” in the name, or type the Roth part below when an account holds both.',
@@ -17,12 +26,17 @@ const TYPE_HINTS = {
 export async function render(root, params) {
   const m = await meta();
   const showArchived = params.archived === '1';
-  const [accts, props] = await Promise.all([api.get('/accounts' + (showArchived ? '?all=1' : '')),
-    api.get('/areas?lite=1').then((r) => r.areas).catch(() => [])]); // properties (areas.py)
+  const [accts, props, hist, sections] = await Promise.all([api.get('/accounts' + (showArchived ? '?all=1' : '')),
+    api.get('/areas?lite=1').then((r) => r.areas).catch(() => []), // properties (areas.py)
+    api.get('/accounts/history?months=60').catch(() => null), api.get('/account-sections').catch(() => null)]);
+  // null: the app hasn't restarted into this version yet
+  const canMove = !!sections?.order, customs = sections?.custom || [];
+  let order = sections?.order || null; // every section's key, top to bottom
   const typeOpts = m.account_types.map((t) => ({ value: t.id, label: t.label }));
 
   add(root, pageHead('Accounts', 'Balances come from SimpleFIN, imported statements, or what you enter.',
     h('label.check', h('input', { type: 'checkbox', checked: showArchived, on: { change: (e) => go('/accounts' + (e.target.checked ? '?archived=1' : '')) } }), 'Show archived'),
+    canMove && accts.length ? h('button.btn', { on: { click: () => newSection() } }, icon('layers'), 'New section') : null,
     h('button.btn.primary', { on: { click: () => accountForm() } }, icon('plus'), 'Add account')));
 
   if (!accts.length) {
@@ -38,71 +52,233 @@ export async function render(root, params) {
   add(root, h('div.grid.cols-3',
     tile({ label: 'Assets', value: fmt.money0(assets), num: assets, format: fmt.money0, sub: `${counted.filter((a) => !a.is_liability).length} accounts` }),
     tile({ label: 'Debts', value: fmt.money0(Math.abs(debts)), num: Math.abs(debts), format: fmt.money0, sub: 'Cards, loans and the mortgage' }),
-    tile({ label: 'Net worth', value: fmt.money0(assets + debts), num: assets + debts, format: fmt.money0, href: '/', sub: 'See the chart on Overview' })));
+    tile({ label: 'Net worth', value: fmt.money0(assets + debts), num: assets + debts, format: fmt.money0, sub: 'Assets minus debts' })));
 
-  const groups = new Map();
-  for (const a of accts) { if (!groups.has(a.type_label)) groups.set(a.type_label, []); groups.get(a.type_label).push(a); }
-  const tbody = h('tbody');
-  const sparkCells = new Map();
-  for (const [label, list] of groups) {
-    const total = list.reduce((s, a) => s + (a.balance || 0), 0);
-    tbody.appendChild(h('tr.group-row', h('td', { colspan: 5 }, label), h('td.num', fmt.money0(total)), h('td')));
-    for (const a of list) {
-      const [srcLabel, srcCls, srcIcon] = SOURCE[a.source] || [a.source, '', 'edit'];
-      const stale = !a.estimated && a.balance_date && (Date.now() - new Date(a.balance_date + 'T12:00:00')) / 864e5 > STALE_DAYS;
-      const spark = h('td.spark-cell');
-      sparkCells.set(a.id, spark);
-      // The whole row opens the account (history chart, recorded balances, edit); the buttons show on hover or focus.
-      const tr = h('tr.clickable.acct-row' + (a.archived ? '.dim' : ''), {
-        dataset: { id: String(a.id) }, tabindex: 0, 'aria-label': `${a.name}: ${a.balance === null ? 'no balance' : fmt.money0(a.balance)}. Open details`,
-        on: { click: (e) => { if (!e.target.closest('button, a, input')) detail(a); }, keydown: (e) => { if (e.key === 'Enter' && e.target === tr) detail(a); } },
+  // ---- Net worth over time. The range picked here is also what the small charts in the table show.
+  const inNet = accts.filter((a) => a.include_net_worth && !a.archived);
+  if (hist) {
+    add(root, netWorthCard(totalOver(hist, inNet).filter((p) => p.y !== 0).map((p) => ({ date: p.date, net: p.y })), {
+      height: 240, onRange: () => drawTable(),
+      note: (range) => {
+        const c = changeOver(hist, inNet, rangeStart(range));
+        if (!c) return null;
+        return [h('strong.num', fmt.signed(c.change)), ` ${RANGE_WORDS[range]}`,
+          c.added ? `, not counting the opening balance of ${c.added === 1 ? 'an account' : `${c.added} accounts`} added along the way (the line steps there).` : '.'];
       },
-      h('td', h('span.acct-name', a.name),
-        a.owner ? h('span.muted.small', ' · ' + a.owner) : null,
-        a.institution ? h('div.small.muted', a.institution) : null),
-      h('td', h('span.chip' + (srcCls ? '.' + srcCls : ''), icon(srcIcon), srcLabel)),
-      h('td', h('div.row.tight',
-        a.override_since ? h('span.chip.warn', { title: `Using the balance you typed in. It clears by itself when SimpleFIN sends a newer one.` }, icon('edit'), 'Manual override') : null,
-        a.sf_stalled ? h('span.chip.warn', { title: `SimpleFIN’s last balance for this account is from ${fmt.date(a.sf_date)}.` }, icon('alert'), 'Not updating') : null,
-        a.emergency_fund ? h('span.chip.good', 'Emergency fund') : null,
-        a.area_id && props.some((p) => p.id === a.area_id) ? h('a.chip', { href: `#/properties?a=${a.area_id}`, title: 'Belongs to this property' }, icon('flag'), props.find((p) => p.id === a.area_id).name) : null,
-        !a.include_net_worth ? h('span.chip', 'Not in net worth') : null,
-        a.type === 'retirement' && a.roth_pct !== null && a.roth_pct !== undefined ? h('span.chip', { title: 'The Retirement plan counts this share of the balance as Roth and the rest as pre-tax.' }, `${fmt.pct(a.roth_pct / 100)} Roth`) : null,
-        a.cashflow ? h('span.chip', 'Cash flow') : null)),
-      h('td.small' + (stale ? '' : '.muted'), a.estimated ? h('a', { href: '#/housing' }, 'estimated · Housing')
-        : a.balance_date ? (stale ? h('span.chip.warn', { title: 'As of ' + fmt.date(a.balance_date) }, fmt.ago(a.balance_date)) : h('span', { title: 'As of ' + fmt.date(a.balance_date) }, fmt.ago(a.balance_date))) : 'no balance yet'),
-      spark,
-      h('td.num.bal', a.balance === null ? '—' : fmt.money0(a.balance)),
-      h('td.row-actions',
-        a.override_since ? iconBtn('undo', `Revert ${a.name} to SimpleFIN`, () => revert(a)) : null,
-        iconBtn('wallet', a.source === 'simplefin' ? `Override the balance of ${a.name}` : `Update the balance of ${a.name}`, () => balanceForm(a)),
-        iconBtn('edit', `Edit ${a.name}`, () => accountForm(a))));
-      tbody.appendChild(tr);
-    }
+    }));
   }
-  add(root, card(null, {}, h('div.table-wrap', h('table.t.acct-table',
-    h('thead', h('tr', h('th', 'Account'), h('th', 'Source'), h('th', 'Flags'), h('th', 'Updated'), h('th', 'Last year'), h('th.num', 'Balance'), h('th'))), tbody))),
-  h('p.small.muted', { style: { marginTop: '12px' } },
-    'Debts (cards, loans, mortgage) show as negative. Cash-flow accounts feed the spending and income numbers; investment and retirement accounts only count toward net worth.'));
+
+  // ---- The accounts, by section. A section folds up from its heading; an account moves by dragging its row.
+  const table = h('table.t.acct-table');
+  let dragging = null; // the account being dragged
+  let dragSec = null; // ...or the section, by its heading
+  const closed = new Set(recall(FOLD_KEY, []));
+  if (params.id) { const a = accts.find((x) => String(x.id) === params.id); if (a) closed.delete(a.section || a.type); }
+  drawTable();
+  add(root, card(null, {}, h('div.table-wrap', table),
+    h('p.small.muted', { style: { marginTop: '12px' } },
+      'Drag an account to another section to list it there, or drag a section by its heading to move it. Sections only change where it’s listed: what an account counts toward depends on its type. '
+      + 'Debts (cards, loans, mortgage) show as negative.')));
 
   // Arriving from Overview with ?id=: point at that account.
   if (params.id) {
     setTimeout(() => {
-      const tr = tbody.querySelector(`tr[data-id="${CSS.escape(params.id)}"]`);
+      const tr = table.querySelector(`tr[data-id="${CSS.escape(params.id)}"]`);
       if (tr) { tr.scrollIntoView({ block: 'center' }); tr.classList.add('flash'); tr.focus({ preventScroll: true }); }
     });
   }
 
-  // Sparklines of each balance over the last year, filled in once the table is on screen.
-  Promise.all(accts.map((a) => api.get(`/accounts/${a.id}/balances?months=12`).then((r) => [a, r]).catch(() => null))).then((all) => {
-    for (const x of all) {
-      if (!x) continue;
-      const [a, r] = x;
-      const vals = (r.history || []).map((p) => p.balance);
-      const cell = sparkCells.get(a.id);
-      if (cell && vals.length > 1) cell.appendChild(sparkline(vals, 'var(--s1)', 20));
-    }
-  });
+  function drawTable() {
+    const range = nwRange(), from = rangeStart(range);
+    clear(table, h('thead', h('tr', h('th', 'Account'), h('th', 'Source'), h('th', 'Flags'), h('th', 'Updated'), h('th', RANGE_LABEL[range]), h('th.num', 'Balance'), h('th'))),
+      groupAccounts(accts, customs, order).map((g, i, all) => sectionBody(g, from, range, all.map((x) => x.key), i)));
+  }
+
+  // `keys` = the sections on the page, `at` = this one's place among them.
+  function sectionBody(g, from, range, keys, at) {
+    const live = g.accts.filter((a) => !a.archived);
+    const total = live.reduce((s, a) => s + (a.balance || 0), 0);
+    const over = hist && live.length ? totalOver(hist, live, from) : [];
+    const chg = over.length > 1 ? changeOver(hist, live, from) : null;
+    const isOpen = !closed.has(g.key);
+    const rows = g.accts.length ? g.accts.map((a) => accountRow(a, g, from))
+      : [h('tr.empty-section', h('td.muted.small', { colspan: 7 }, 'Nothing here yet. Drag an account here, or pick this section when you edit an account.'))];
+    const toggle = h('button.btn.icon.sm.ghost.fold', { type: 'button', on: { click: (e) => { e.stopPropagation(); fold(); } } }, icon('chevron-down'));
+    const show = (on) => {
+      rows.forEach((r) => r.classList.toggle('hidden', !on)); // .hidden (not removed) so Copy and Print still get every row
+      toggle.setAttribute('aria-expanded', String(on));
+      toggle.setAttribute('aria-label', `${on ? 'Fold up' : 'Show'} ${g.label}`);
+      body.classList.toggle('folded', !on);
+    };
+    const fold = () => {
+      if (closed.has(g.key)) closed.delete(g.key); else closed.add(g.key);
+      try { localStorage.setItem(FOLD_KEY, JSON.stringify([...closed])); } catch { /* storage unavailable */ }
+      show(!closed.has(g.key));
+    };
+    const step = (name, label, to, before) => {
+      const b = iconBtn(name, `${label} ${g.label}`, async () => {
+        await moveSection(g.key, before);
+        const same = table.querySelector(`[data-section="${g.key}"] [data-step="${name}"]`); // the table was redrawn: keep the focus here
+        (same && !same.disabled ? same : table.querySelector(`[data-section="${g.key}"] .fold`))?.focus();
+      });
+      b.disabled = to < 0 || to >= keys.length;
+      b.dataset.step = name;
+      return b;
+    };
+    const head = h('tr.group-row.clickable', { draggable: canMove ? 'true' : null, on: { click: (e) => { if (!e.target.closest('button')) fold(); },
+      dragstart: (e) => { if (e.target === head) startSectionDrag(e, g, head); }, dragend: endDrag } },
+      h('td', { colspan: 3 }, h('div.group-head', toggle, h('span', g.label), h('span.group-count', String(g.accts.length)),
+        canMove && keys.length > 1 ? h('span.group-move', step('chevron-up', 'Move up', at - 1, keys[at - 1]), step('chevron-down', 'Move down', at + 1, keys[at + 2] || null)) : null)),
+      h('td', { colspan: 2 }, chg ? h('div.group-trend',
+        h('span.num.group-change', { title: changeTitle(chg, live, range) }, changeText(chg.change, live)),
+        miniTrend(over.map((p) => ({ ...p, note: p.first.length ? `Now includes ${p.first.join(', ')}` : null })), { label: g.label })) : null),
+      h('td.num', live.length ? fmt.money0(total) : '—'),
+      h('td.row-actions', g.custom ? [iconBtn('edit', `Rename ${g.label}`, () => renameSection(g)), iconBtn('trash', `Remove the section ${g.label}`, () => removeSection(g))] : null));
+    const body = h('tbody.acct-section', { dataset: { section: g.key } }, head, rows);
+    show(isOpen);
+    // Drop an account anywhere on the section, folded up or not. A section goes above or below it, whichever half it's over.
+    const takes = () => dragging && (dragging.section || dragging.type) !== g.key;
+    const gap = (e) => { // the section it would land above (null = the bottom), or undefined when it wouldn't move
+      if (!dragSec || dragSec === g.key) return undefined;
+      const r = body.getBoundingClientRect(), i = e.clientY < r.top + r.height / 2 ? at : at + 1;
+      return i === keys.indexOf(dragSec) || i === keys.indexOf(dragSec) + 1 ? undefined : { before: keys[i] || null, below: i > at };
+    };
+    const clearGap = () => body.classList.remove('gap-above', 'gap-below');
+    body.addEventListener('dragover', (e) => {
+      if (!dragSec) return;
+      const t = gap(e);
+      clearGap();
+      if (!t) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      body.classList.add(t.below ? 'gap-below' : 'gap-above');
+    });
+    body.addEventListener('dragleave', (e) => { if (!body.contains(e.relatedTarget)) clearGap(); });
+    body.addEventListener('drop', (e) => {
+      const t = gap(e);
+      if (!t) return;
+      e.preventDefault();
+      const key = dragSec, i = keys.indexOf(key), label = groupAccounts(accts, customs, order)[i].label;
+      endDrag();
+      moveSection(key, t.before).then(() => undoToast(`Moved ${label}.`, () => moveSection(key, keys[i + 1] || null)));
+    });
+    body.addEventListener('dragover', (e) => { if (!takes()) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; body.classList.add('drop-on'); });
+    body.addEventListener('dragleave', (e) => { if (!body.contains(e.relatedTarget)) body.classList.remove('drop-on'); });
+    body.addEventListener('drop', (e) => { if (!takes()) return; e.preventDefault(); const a = dragging; endDrag(); moveTo(a, g.key); });
+    return body;
+  }
+
+  function accountRow(a, g, from) {
+    const [srcLabel, srcCls, srcIcon] = SOURCE[a.source] || [a.source, '', 'edit'];
+    const stale = !a.estimated && a.balance_date && (Date.now() - new Date(a.balance_date + 'T12:00:00')) / 864e5 > STALE_DAYS;
+    const vals = hist && hist.accounts[a.id] ? hist.accounts[a.id].filter((v, i) => v !== null && (!from || hist.dates[i] >= from)) : [];
+    const under = [a.institution, g.key !== a.type ? a.type_label : null].filter(Boolean).join(' · ');
+    // The whole row opens the account (history chart, recorded balances, edit); the buttons show on hover or focus.
+    const tr = h('tr.clickable.acct-row' + (a.archived ? '.dim' : ''), {
+      dataset: { id: String(a.id) }, tabindex: 0, draggable: canMove ? 'true' : null, 'aria-label': `${a.name}: ${a.balance === null ? 'no balance' : fmt.money0(a.balance)}. Open details`,
+      on: { click: (e) => { if (!e.target.closest('button, a, input')) detail(a); }, keydown: (e) => { if (e.key === 'Enter' && e.target === tr) detail(a); },
+        dragstart: (e) => { if (e.target === tr) startDrag(e, a, tr); }, dragend: endDrag },
+    },
+    h('td', h('span.acct-name', a.name),
+      a.owner ? h('span.muted.small', ' · ' + a.owner) : null,
+      under ? h('div.small.muted', under) : null),
+    h('td', h('span.chip' + (srcCls ? '.' + srcCls : ''), icon(srcIcon), srcLabel)),
+    h('td', h('div.row.tight',
+      a.override_since ? h('span.chip.warn', { title: `Using the balance you typed in. It clears by itself when SimpleFIN sends a newer one.` }, icon('edit'), 'Manual override') : null,
+      a.sf_stalled ? h('span.chip.warn', { title: `SimpleFIN’s last balance for this account is from ${fmt.date(a.sf_date)}.` }, icon('alert'), 'Not updating') : null,
+      a.emergency_fund ? h('span.chip.good', 'Emergency fund') : null,
+      a.area_id && props.some((p) => p.id === a.area_id) ? h('a.chip', { href: `#/properties?a=${a.area_id}`, title: 'Belongs to this property' }, icon('flag'), props.find((p) => p.id === a.area_id).name) : null,
+      !a.include_net_worth ? h('span.chip', 'Not in net worth') : null,
+      a.type === 'retirement' && a.roth_pct !== null && a.roth_pct !== undefined ? h('span.chip', { title: 'The Retirement plan counts this share of the balance as Roth and the rest as pre-tax.' }, `${fmt.pct(a.roth_pct / 100)} Roth`) : null,
+      a.cashflow ? h('span.chip', 'Cash flow') : null)),
+    h('td.small' + (stale ? '' : '.muted'), a.estimated ? h('a', { href: '#/housing' }, 'estimated · Housing')
+      : a.balance_date ? (stale ? h('span.chip.warn', { title: 'As of ' + fmt.date(a.balance_date) }, fmt.ago(a.balance_date)) : h('span', { title: 'As of ' + fmt.date(a.balance_date) }, fmt.ago(a.balance_date))) : 'no balance yet'),
+    h('td.spark-cell', vals.length > 1 ? sparkline(vals, 'var(--s1)', 20) : null),
+    h('td.num.bal', a.balance === null ? '—' : fmt.money0(a.balance)),
+    h('td.row-actions',
+      a.override_since ? iconBtn('undo', `Revert ${a.name} to SimpleFIN`, () => revert(a)) : null,
+      iconBtn('wallet', a.source === 'simplefin' ? `Override the balance of ${a.name}` : `Update the balance of ${a.name}`, () => balanceForm(a)),
+      iconBtn('edit', `Edit ${a.name}`, () => accountForm(a))));
+    return tr;
+  }
+
+  // ---- Moving accounts between sections
+  // While a row is dragged, a bar at the bottom of the window takes it to a new section, or back to its own type's
+  // section when that one isn't on the page.
+  function startDrag(e, a, tr) {
+    dragging = a;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', a.name);
+    setTimeout(() => { // Chrome cancels a drag whose page changes inside dragstart
+      if (dragging !== a) return;
+      tr.classList.add('drag-row');
+      const spot = (iconName, label, onDrop) => {
+        const el = h('div.drop-spot', { on: {
+          dragover: (ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'move'; el.classList.add('drop-on'); },
+          dragleave: () => el.classList.remove('drop-on'),
+          drop: (ev) => { ev.preventDefault(); endDrag(); onDrop(); } } }, icon(iconName), label);
+        return el;
+      };
+      const homeShown = (a.section || a.type) === a.type || accts.some((x) => (x.section || x.type) === a.type);
+      document.body.appendChild(h('div.section-drop', spot('plus', 'Drop here for a new section', () => newSection(a)),
+        homeShown ? null : spot('undo', `Back to ${a.type_label}`, () => moveTo(a, a.type))));
+    });
+  }
+  function startSectionDrag(e, g, head) {
+    dragSec = g.key;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', g.label);
+    setTimeout(() => { if (dragSec === g.key) head.parentElement.classList.add('drag-row'); });
+  }
+  async function moveSection(key, before) {
+    order = (await attempt(() => api.post(`/account-sections/${key}/move`, { before }))).order;
+    invalidate(); drawTable();
+  }
+  function endDrag() {
+    dragging = dragSec = null;
+    document.querySelectorAll('.section-drop').forEach((x) => x.remove());
+    table.querySelectorAll('.drop-on, .drag-row, .gap-above, .gap-below').forEach((x) => x.classList.remove('drop-on', 'drag-row', 'gap-above', 'gap-below'));
+  }
+
+  async function moveTo(a, key, { quiet = false } = {}) {
+    const was = a.section || a.type;
+    await attempt(() => api.patch(`/accounts/${a.id}`, { section: key }));
+    a.section = key;
+    a.section_label = customs.find((s) => s.id === key)?.name || typeOpts.find((t) => t.value === key)?.label || a.type_label;
+    invalidate(); drawTable();
+    if (quiet) return;
+    const other = key !== a.type && typeOpts.some((t) => t.value === key); // e.g. a checking account under Savings
+    undoToast(`${a.name} is listed under ${a.section_label} now.${other ? ` It still counts as ${a.type_label}; Edit account changes that.` : ''}`, () => moveTo(a, was, { quiet: true }));
+  }
+
+  // The name dialog stays open (with the reason) when the name can't be used.
+  async function askName(title, value, label, save) {
+    const name = input({ value, maxlength: 60, placeholder: 'e.g. Kids, Cabin, Daily money' });
+    return modal(title, h('div.stack', field('Name', name)), { actions: [{ label: 'Cancel', value: null },
+      { label, primary: true, enter: true, onClick: async () => { try { return await save(name.value); } catch (e) { toast(e.message, 'error'); return false; } } }] });
+  }
+  async function newSection(a = null) {
+    const s = await askName('New section', '', a ? `Add and move ${a.name}` : 'Add section', (name) => api.post('/account-sections', { name }));
+    if (!s) return;
+    customs.push(s);
+    order = [s.id, ...order]; // a new one starts on top
+    if (a) { await moveTo(a, s.id, { quiet: true }); toast(`${a.name} is listed under ${s.name} now.`); } else { drawTable(); toast(`Added ${s.name}. Drag accounts into it.`); }
+    table.querySelector(`[data-section="${s.id}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+  async function renameSection(g) {
+    const s = await askName('Rename section', g.label, 'Save', (name) => api.patch(`/account-sections/${g.key}`, { name }));
+    if (!s) return;
+    customs.find((x) => x.id === s.id).name = s.name;
+    for (const a of accts) if (a.section === s.id) a.section_label = s.name;
+    invalidate(); drawTable();
+  }
+  async function removeSection(g) {
+    const gone = await attempt(() => api.del(`/account-sections/${g.key}`));
+    invalidate(); go('/accounts' + (showArchived ? '?archived=1' : ''));
+    undoToast(`Removed ${g.label}.${g.accts.length ? ' Its accounts are back under their types.' : ''}`, async () => {
+      await attempt(() => api.post('/account-sections', gone), 'Put back');
+      invalidate(); go('/accounts' + (showArchived ? '?archived=1' : ''));
+    });
+  }
 
   // On a SimpleFIN account a typed-in balance is a manual override: it's used until SimpleFIN sends a newer
   // balance (then it clears by itself), and Revert drops it at once.
@@ -138,6 +314,8 @@ export async function render(root, params) {
     const inst = input({ value: a ? a.institution || '' : '', placeholder: 'Your bank, card company or 401(k) provider' });
     const type = select(typeOpts, a ? a.type : 'checking');
     const owner = input({ value: a ? a.owner || '' : '', placeholder: 'A name, Joint, or a child' });
+    const where = !canMove ? null : select([{ value: '', label: 'Its type’s section' }, ...(customs.length ? [{ group: 'Your sections', options: customs.map((s) => ({ value: s.id, label: s.name })) }] : []),
+      { group: 'Built in', options: typeOpts }], a && a.section && a.section !== a.type ? a.section : '');
     const typeHint = h('span.muted.small');
     const showHint = () => { typeHint.textContent = TYPE_HINTS[type.value] || ''; };
     type.addEventListener('change', showHint);
@@ -176,7 +354,8 @@ export async function render(root, params) {
       h('div.form-grid', field('Name', name), field('Institution', inst), h('label.field', 'Type', type, typeHint), field('Owner', owner),
         a ? null : field('Current balance', bal, 'For loans and cards, enter the amount owed'),
         field('Counts toward spending & income', cfSel), field('Notes', notes), rothField,
-        prop ? h('label.field', 'Property', prop, propHint) : null),
+        prop ? h('label.field', 'Property', prop, propHint) : null,
+        where ? field('Section on this page', where, 'Only where it’s listed; Type decides what it counts toward') : null),
       h('div.row', h('label.check', ef, 'Part of emergency fund'), h('label.check', nw, 'Include in net worth'), a ? h('label.check', arch, 'Archived (hidden)') : null));
     const actions = [{ label: 'Cancel', value: false }, { label: a ? 'Save' : 'Add account', primary: true, value: true }];
     if (a) actions.unshift({ label: 'Delete', danger: true, value: 'delete' });
@@ -190,6 +369,7 @@ export async function render(root, params) {
     const payload = { name: name.value.trim(), institution: inst.value.trim() || null, type: type.value, owner: owner.value.trim() || null,
       emergency_fund: ef.checked, include_net_worth: nw.checked, notes: notes.value || null,
       in_cashflow: cfSel.value === 'auto' ? null : cfSel.value === '1' };
+    if (where) payload.section = where.value || null;
     if (prop) payload.area_id = prop.value ? Number(prop.value) : null;
     if (!payload.name) { toast('Name is required', 'error'); return; }
     if (a && hasBal) {
@@ -199,7 +379,7 @@ export async function render(root, params) {
     }
     if (a) {
       payload.archived = arch.checked;
-      await attempt(() => api.patch(`/accounts/${a.id}`, payload), 'Saved');
+      await attempt(() => api.patch(`/accounts/${a.id}`, payload), (r) => (r.kept_roth ? 'Saved. It still counts as all Roth in the Retirement plan; change that under Roth part of the balance.' : 'Saved'));
     } else {
       const v = parseNum(bal.value);
       if (v !== null) payload.balance = v;

@@ -3,6 +3,8 @@ import { h, add, clear, fmt, card, tile, empty, thisMonth, monthNav, linkAction,
 import { lineChart, columnChart, sparkline, hbars, legend } from '../charts.js';
 import { budgetLevel, budgetMeter, LEVEL_COLOR, LEVEL_LABEL } from '../budget.js';
 import { project, startingBalances } from '../plan.js';
+import { netWorthCard } from '../networth.js';
+import { groupAccounts } from '../sections.js';
 import { go, refreshStatus } from '../app.js';
 import { gettingStarted } from './welcome.js';
 
@@ -353,38 +355,9 @@ function categoryCard(d, month) {
     cats.some((c) => c.budget) ? h('div.small.muted', { style: { marginTop: '10px' } }, 'Bars with a budget use the budget colors (yellow, orange near, green hit, red over); the tick marks the budget.') : null);
 }
 
-function netWorthCard(hist) {
-  const chart = h('div');
-  const sub = h('span.sub');
-  let range = recall('ft-nw-range', '1y');
-  const draw = () => {
-    const cut = range === 'all' ? null : new Date(Date.now() - (range === '6m' ? 182 : 365) * 864e5).toISOString().slice(0, 10);
-    const pts = hist.filter((p) => !cut || p.date >= cut);
-    sub.textContent = pts.length ? `${fmt.date(pts[0].date, { month: 'short', year: 'numeric' })} – today` : '';
-    if (pts.length > 1) {
-      lineChart(chart, {
-        series: [{ name: 'Net worth', color: 'var(--s1)', area: true, points: pts.map((p) => ({ x: new Date(p.date + 'T12:00:00'), y: p.net })) }],
-        height: 280, endLabel: 'Net worth', ariaLabel: 'Net worth over time',
-        titleFormat: (x) => fmt.date(x.toISOString().slice(0, 10), { month: 'long', year: 'numeric' }),
-      });
-    }
-  };
-  const rangeSeg = seg([{ value: '6m', label: '6M' }, { value: '1y', label: '1Y' }, { value: 'all', label: 'All' }], range, (v) => { range = v; store('ft-nw-range', v); draw(); });
-  rangeSeg.classList.add('mini');
-  const c = h('section.card', h('div.card-head', h('h2', 'Net worth'), sub, h('div.actions', hist.length > 1 ? rangeSeg : null)),
-    hist.length > 1 ? chart : empty('Net worth history builds up as balances are recorded. Import statements with balances or sync to fill it in.'));
-  draw();
-  return c;
-}
-
 function accountsCard(accounts) {
-  const groups = new Map();
-  for (const a of accounts) {
-    if (!groups.has(a.type_label)) groups.set(a.type_label, []);
-    groups.get(a.type_label).push(a);
-  }
   const list = h('div.list-acct');
-  for (const [label, accts] of groups) {
+  for (const { label, accts } of groupAccounts(accounts)) {
     const total = accts.reduce((s, a) => s + (a.balance || 0), 0);
     const latest = accts.filter((a) => !a.estimated && a.balance_date).map((a) => a.balance_date).sort().pop();
     list.appendChild(h('div.grp', h('span', label), latest ? h('span.grp-age', `updated ${fmt.ago(latest)}`) : null, h('span.spacer'), h('span.num', fmt.money0(total))));

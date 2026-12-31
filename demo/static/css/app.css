@@ -679,6 +679,33 @@ tr.marked-cancel .per-month, tr.marked-cancel .per-year { text-decoration: line-
 /* Accounts */
 .acct-table .acct-name { font-weight: 500; }
 .acct-table .chip svg { width: 11px; height: 11px; }
+.acct-table th.num { text-align: right; }
+.acct-table .acct-row[draggable] { cursor: grab; }
+.acct-table .acct-row.drag-row td { opacity: 0.45; }
+.acct-table .group-row { cursor: pointer; }
+.acct-section.drag-row td { opacity: 0.45; }
+.acct-section.gap-above tr:first-child td { box-shadow: inset 0 3px 0 var(--accent); }
+.acct-section.gap-below:not(.folded) tr:last-child td, .acct-section.gap-below.folded .group-row td { box-shadow: inset 0 -3px 0 var(--accent); }
+.group-move { display: inline-flex; margin-left: 4px; opacity: 0; transition: opacity var(--dur-1); }
+.group-row:hover .group-move, .group-row:focus-within .group-move { opacity: 1; }
+@media (hover: none) { .group-move { opacity: 1; } }
+.group-move .btn:disabled { opacity: 0.3; }
+.acct-table .group-row td { height: 46px; }
+.group-head { display: flex; align-items: center; gap: 6px; margin-left: -6px; }
+.group-count { color: var(--muted); font-weight: 500; }
+.group-head .fold svg { transition: transform var(--dur-1); }
+.acct-section.folded .fold svg { transform: rotate(-90deg); }
+.group-trend { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.group-trend .spark { width: 120px; height: 28px; flex: none; }
+.group-change { font-weight: 500; white-space: nowrap; }
+.acct-section.drop-on td { background: var(--accent-wash) !important; }
+.acct-section.drop-on .group-row td { box-shadow: inset 0 2px 0 var(--accent); }
+.section-drop { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 35; display: flex; gap: 10px; }
+.drop-spot { display: flex; align-items: center; gap: 8px; padding: 14px 22px; border: 2px dashed var(--accent); border-radius: var(--radius); background: var(--surface); color: var(--accent-ink);
+  box-shadow: var(--shadow-3); font-weight: 600; font-size: calc(13.5px * var(--text)); white-space: nowrap; }
+.drop-spot > * { pointer-events: none; }
+.drop-spot svg { width: 16px; height: 16px; }
+.drop-spot.drop-on { background: var(--accent); color: #fff; }
 .acct-table td.spark-cell { width: 76px; }
 .acct-table td.spark-cell .spark { width: 64px; height: 20px; }
 .acct-table td.row-actions { white-space: nowrap; text-align: right; width: 66px; }

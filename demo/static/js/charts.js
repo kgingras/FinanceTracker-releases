@@ -406,6 +406,31 @@ export function sparkline(values, color = 'var(--s1)', height = 34) {
   return box;
 }
 
+// A small line over dates with a tooltip on hover, for a table row: points = [{ date, y, note }] (note = one more line).
+export function miniTrend(points, { color = 'var(--s1)', height = 28, label = '', valueFormat = fmt.money0 } = {}) {
+  const box = h('div.spark', { role: 'img', 'aria-label': label });
+  if (points.length < 2) return box;
+  observe(box, (w) => {
+    const xs = d3.scaleTime().domain(d3.extent(points, (p) => +new Date(p.date + 'T12:00:00'))).range([4, w - 5]);
+    const ys = d3.scaleLinear().domain(d3.extent(points, (p) => p.y)).range([height - 5, 5]);
+    const at = (p) => [xs(+new Date(p.date + 'T12:00:00')), ys(p.y)];
+    box.replaceChildren();
+    const svg = d3.select(box).append('svg').attr('width', w).attr('height', height).attr('aria-hidden', 'true');
+    svg.append('path').attr('d', d3.line().curve(d3.curveMonotoneX)(points.map(at)))
+      .style('fill', 'none').style('stroke', color).style('stroke-width', 1.5);
+    const dot = svg.append('circle').attr('r', 3.5).style('fill', color).style('stroke', 'var(--surface-2)').style('stroke-width', 2);
+    const place = (p) => { const [x, y] = at(p); dot.attr('cx', x).attr('cy', y); };
+    const last = points[points.length - 1];
+    place(last);
+    svg.on('pointermove', (evt) => {
+      const p = d3.least(points, (q) => Math.abs(at(q)[0] - d3.pointer(evt)[0]));
+      place(p);
+      showTip(evt, fmt.date(p.date, { month: 'long', year: 'numeric' }), [{ name: label, value: valueFormat(p.y), color }, ...(p.note ? [{ name: p.note, value: '' }] : [])]);
+    }).on('pointerleave', () => { place(last); hideTip(); });
+  });
+  return box;
+}
+
 // ------------------------------------------------------------------ timeline (one thin bar per row)
 // rows: [{ name, from: Date, to: Date | null (open-ended: runs to the right edge, dashed), tick: Date | null,
 //          milestone: Date | null, color, tip: [{ name, value }] }]
