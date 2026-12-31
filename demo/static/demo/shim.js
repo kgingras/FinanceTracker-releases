@@ -34,6 +34,24 @@
     const off = +(p.get('offset') || 0), lim = +(p.get('limit') || 100);
     return { rows: rows.slice(off, off + lim), total: rows.length, sum: sum(() => true), sum_in: sum((t) => t.amount > 0), sum_out: sum((t) => t.amount < 0) };
   }
+  // sections on the Accounts page (sections.py): add, rename, move and remove work until the page is reloaded
+  function sections([id, move], method, b) {
+    const d = mock['/account-sections'];
+    const put = (key, before) => { d.order = d.order.filter((k) => k !== key); d.order.splice(before ? d.order.indexOf(before) : d.order.length, 0, key); };
+    if (move) { put(id, b.before); return { order: d.order }; }
+    if (method === 'POST') {
+      const s = { id: b.id || `s${Math.max(0, ...d.custom.map((x) => +x.id.slice(1))) + 1}`, name: b.name };
+      d.custom.push(s);
+      put(s.id, b.id ? b.before : d.order[0]);
+      return s;
+    }
+    const s = d.custom.find((x) => x.id === id);
+    if (method === 'PATCH') { s.name = b.name; return s; }
+    const before = d.order[d.order.indexOf(id) + 1] || null;
+    d.custom = d.custom.filter((x) => x !== s);
+    d.order = d.order.filter((k) => k !== id);
+    return { ...s, accounts: [], before };
+  }
   window.fetch = async function (input, opts = {}) {
     const url = new URL(typeof input === 'string' ? input : input.url, location.href);
     const i = url.pathname.indexOf('/api/');
@@ -56,6 +74,7 @@
     if (path === '/whatif/todo') return json(mock['/whatif/todo'] || { todo: null });
     if (path === '/shutdown' || path === '/update') return json({ error: 'This is the demo: there’s nothing to quit or update.' }, 400);
     note();
+    if (path.startsWith('/account-sections')) return json(sections(path.split('/').slice(2), method, JSON.parse(opts.body || '{}')));
     return json({ ok: true, id: 0, count: 0, applied: 0, tagged: 0, demo: true });
   };
   // a slim banner on top: what this is, and where to get the app
