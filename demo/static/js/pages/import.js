@@ -47,7 +47,7 @@ export async function render(root) {
   }
   setStep(0);
 
-  add(root, pageHead('Import statements', 'Bring in history the bank sync can’t reach (older than 90 days, or institutions SimpleFIN doesn’t support).'),
+  add(root, pageHead('Import statements', 'Bring in history the bank sync can’t reach (older than your bank shares with SimpleFIN, or institutions SimpleFIN doesn’t support).'),
     steps, drop, fileInput,
     h('details.help', h('summary', 'Where to download statements'),
       h('ul', h('li', h('b', 'Chase: '), 'Account → Download account activity → choose CSV (or QFX/Quicken). Up to 2 years of history.'),

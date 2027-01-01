@@ -181,7 +181,7 @@ function simplefinCard(sf) {
         h('li', 'Open ', h('a', { href: SIMPLEFIN_URL, target: '_blank', rel: 'noopener noreferrer' }, 'SimpleFIN Bridge', icon('external')), ' and create an account. Pay there; this app never sees your card.'),
         h('li', 'Add your banks and card companies one at a time with its search. You sign in to each bank on SimpleFIN’s page, not here. Some banks also ask you to approve it in their own app or by a text code.'),
         h('li', 'Find the page for connecting apps (look for “Apps” or “New app connection”), name the connection “Finance Tracker”, and create a ', h('strong', 'setup token'), '. It’s one long line of letters and numbers.'),
-        h('li', 'Copy the whole token, paste it in the box below and click ', h('strong', 'Connect'), '. The first sync brings in about the last 90 days.')),
+        h('li', 'Copy the whole token, paste it in the box below and click ', h('strong', 'Connect'), '. The first sync brings in about the last 90 days; after that, Get older history can go back further.')),
       h('p.small.muted', { style: { margin: 0 } }, 'Bank not on SimpleFIN? Download statements from the bank’s website (CSV, OFX/QFX or PDF) and use ', h('a', { href: '#/import' }, 'Import statements'), '. You can mix both.'),
       token, h('div.row', btn, h('span.small.muted', 'The token works once and is exchanged for a read-only access key stored in Windows Credential Manager.')));
   } else {
@@ -209,11 +209,56 @@ function simplefinCard(sf) {
           await attempt(() => api.post('/simplefin/disconnect'), 'Disconnected'); await refreshStatus(); go('/settings');
         } } }, 'Disconnect')),
       autoSyncRow(sf.auto),
-      h('p.small.muted', 'SimpleFIN refreshes from your banks about once a day and returns up to 90 days per sync. Use Import for older history. Syncing a few times a day at most keeps you inside its limits.'));
+      olderRow(),
+      h('p.small.muted', 'SimpleFIN refreshes from your banks about once a day and keeps only as much history as each bank shares. Use Import for anything older. Syncing a few times a day at most keeps you inside its limits.'));
   }
   const last = sf.last_result || {};
   return card('Bank sync · SimpleFIN', { sub: 'Read-only: it can see balances and transactions, never move money' },
     statusLine(!!sf.connected, sf.connected ? `Connected${sf.last_result ? ` · ${last.accounts} accounts` : ''} · last sync ${fmt.ago(sf.last_sync)}` : 'Not connected'), body);
+}
+
+// "Get older history": asks how far back, then steps back 45 days at a time (simplefin.older) until that date or until
+// the banks have nothing more.
+function olderRow() {
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const back = (days) => { const d = new Date(); d.setDate(d.getDate() - days); return iso(d); };
+  const since = h('input.input.sm', { type: 'date', value: back(365), min: back(730), max: back(1), 'aria-label': 'Get history back to', style: { width: '150px' } });
+  const quick = [['6 months', 182], ['1 year', 365], ['2 years', 730]].map(([label, days]) =>
+    h('button.btn.sm.ghost', { type: 'button', on: { click: () => { since.value = back(days); } } }, label));
+  const status = h('div.small', { role: 'status', style: { marginTop: '6px' } });
+  let stopped = false;
+  const stop = h('button.btn.sm.hidden', { type: 'button', on: { click: () => { stopped = true; stop.disabled = true; } } }, 'Stop');
+  const run = h('button.btn.sm', { type: 'button', on: { click: () => busy(run, async () => {
+    const from = since.value;
+    if (!from || from < since.min || from > since.max) { toast('Pick a date in the last 2 years.', 'error'); return; }
+    stopped = false; stop.disabled = false; stop.classList.remove('hidden');
+    const added = {};
+    const total = () => Object.values(added).reduce((a, b) => a + b, 0);
+    let end = null, reached = null, empty = 0, error = null;
+    clear(status, 'Asking SimpleFIN for the latest 45 days…');
+    try {
+      for (;;) {
+        const r = await api.post('/simplefin/older', { since: from, end });
+        for (const [name, n] of Object.entries(r.added)) added[name] = (added[name] || 0) + n;
+        empty = r.found ? 0 : empty + 1;
+        end = r.next;
+        reached = r.start;
+        if (r.done || empty >= 2 || stopped) break; // two empty steps in a row (90 days): the banks have nothing older
+        clear(status, `Back to ${fmt.date(end)} so far: ${total()} added. Keep this page open…`);
+      }
+    } catch (e) { error = e.message; }
+    stop.classList.add('hidden');
+    if (total()) { invalidate(); refreshStatus(); }
+    clear(status,
+      error ? h('div.callout.warn', `${error} ${reached ? `It got back to ${fmt.date(reached)}, and what it added is kept. ` : ''}Try again later; it skips what’s already here.`) : null,
+      h('div', total() ? `Added ${total()} older transaction${total() === 1 ? '' : 's'}: ${Object.entries(added).map(([name, n]) => `${name} ${n}`).join(', ')}.`
+        : error ? null : 'Nothing new: the app already has everything found.'),
+      !error && empty >= 2 ? h('div.muted', 'It stopped early because your banks don’t share anything older. Use Import statements for more.') : null);
+  }) } }, icon('sync'), 'Get older history');
+  return h('div',
+    h('div.row.tight', { style: { flexWrap: 'wrap' } }, h('span', 'Go back to'), since, ...quick, run, stop),
+    h('div.small.muted', { style: { marginTop: '4px' } }, 'Up to 2 years, 45 days at a time. How much you get depends on the bank. It only adds transactions you don’t have; balances stay as they are. SimpleFIN limits requests per day, and 2 years can use most of a day’s worth, so once is enough.'),
+    status);
 }
 
 // "Sync every morning at [6:00 AM]": one computer does it (daily.py), named in the synced data.
