@@ -2,6 +2,18 @@ import { api, categories } from '../api.js';
 import { h, add, clear, fmt, card, tile, empty, pageHead, select, attempt, toast, categoryOptions, busy, icon, reduceMotion } from '../ui.js';
 import { go, refreshStatus } from '../app.js';
 
+// Categories picked (and rule boxes unticked) but not applied yet. Applying one group reloads the list, so they're kept here.
+const drafts = new Map();
+const draftKey = (kind, g) => `${kind}:${g.direction}:${g.key}`;
+function keep(key, sel, rule) {
+  const d = drafts.get(key);
+  if (d?.cat !== undefined && [...sel.options].some((o) => o.value === d.cat)) sel.value = d.cat;
+  if (d?.rule !== undefined) rule.box.checked = d.rule;
+  const save = (field, v) => drafts.set(key, { ...drafts.get(key), [field]: v });
+  sel.addEventListener('change', () => save('cat', sel.value));
+  rule.box.addEventListener('change', () => save('rule', rule.box.checked));
+}
+
 export async function render(root) {
   const body = h('div.stack');
   add(root, pageHead('Clean up', 'Groups of transactions worth a second look. Fix a whole group at once. The checking happens on this PC.'), body);
@@ -59,17 +71,18 @@ function leaveBtn(key, after, label = 'Leave as is') {
 function ruleBox(g) {
   const cb = h('input', { type: 'checkbox', checked: true });
   const lbl = h('label.check.small', cb, `Also for future “${g.search}”`);
-  return { el: lbl, value: () => (cb.checked ? g.search : null) };
+  return { el: lbl, box: cb, value: () => (cb.checked ? g.search : null) };
 }
 
 // Put a group in a category: busy button, fold the row away, reload.
-function categorize(g, getCat, rule, after, msg) {
+function categorize(key, g, getCat, rule, after, msg) {
   return (e) => busy(e.currentTarget, async () => {
     const cid = getCat();
     if (!cid) { toast('Pick a category', 'error'); return; }
     const row = e.currentTarget.closest('.fix-row');
     const r = await attempt(() => api.post('/cleanup/categorize', { ids: g.ids, category_id: cid, rule: rule.value() }));
     if (!r) return;
+    drafts.delete(key);
     toast(msg ? msg(r) : `${r.count + r.applied} transaction(s) categorized`);
     await collapse(row);
     await after();
@@ -102,13 +115,15 @@ function uncategorizedCard(d, cats, after) {
   const rows = d.uncategorized.map((g) => {
     const sel = select(categoryOptions(cats, { none: 'Pick a category…' }), g.suggestion ? g.suggestion.id : '', { class: 'select sm', 'aria-label': `Category for ${g.name}` });
     const rule = ruleBox(g);
+    const key = draftKey('none', g);
+    keep(key, sel, rule);
     // The suggestion as a one-click chip: "Groceries?"
     const suggest = g.suggestion ? h('button.chip.suggest', { type: 'button', title: `Like ${g.suggestion.count} other transaction${g.suggestion.count === 1 ? '' : 's'} from here`,
-      on: { click: categorize(g, () => g.suggestion.id, rule, after) } }, icon('sparkle'), `${g.suggestion.name}?`) : null;
+      on: { click: categorize(key, g, () => g.suggestion.id, rule, after) } }, icon('sparkle'), `${g.suggestion.name}?`) : null;
     return h('div.fix-row',
       h('div.fix-main', h('strong', g.name), h('div.small.ink2', { title: g.example }, g.example), facts(g),
         h('div.small', g.suggestion ? `Suggested: ${g.suggestion.name}, like ${g.suggestion.count} other transaction${g.suggestion.count === 1 ? '' : 's'} from here ` : '', seeBtn(g))),
-      h('div.fix-actions.col', h('div.row.tight', suggest, sel, h('button.btn.sm.primary', { on: { click: categorize(g, () => (sel.value ? Number(sel.value) : null), rule, after) } }, 'Apply')), rule.el));
+      h('div.fix-actions.col', h('div.row.tight', suggest, sel, h('button.btn.sm.primary', { on: { click: categorize(key, g, () => (sel.value ? Number(sel.value) : null), rule, after) } }, 'Apply')), rule.el));
   });
   return card('No category', { sub: 'Grouped by merchant, biggest first' }, h('div.fix-list', rows), more(d.uncategorized.length, d.uncategorized_groups));
 }
@@ -119,10 +134,12 @@ function mixedCard(d, cats, after) {
   const rows = d.mixed.map((g) => {
     const sel = select(categoryOptions(cats, { none: 'Pick a category…' }), g.categories[0].id, { class: 'select sm', 'aria-label': `Category for all of ${g.name}` });
     const rule = ruleBox(g);
+    const key = draftKey('mixed', g);
+    keep(key, sel, rule);
     return h('div.fix-row',
       h('div.fix-main', h('strong', g.name), h('div.small.ink2', { title: g.example }, g.example), facts(g),
         h('div.row.tight', { style: { marginTop: '4px', flexWrap: 'wrap' } }, g.categories.map((c) => h('span.chip', `${c.name} · ${c.count}`)), seeBtn(g))),
-      h('div.fix-actions.col', h('div.row.tight', sel, h('button.btn.sm.primary', { on: { click: categorize(g, () => (sel.value ? Number(sel.value) : null), rule, after,
+      h('div.fix-actions.col', h('div.row.tight', sel, h('button.btn.sm.primary', { on: { click: categorize(key, g, () => (sel.value ? Number(sel.value) : null), rule, after,
         () => `All ${g.count} put in ${sel.selectedOptions[0].textContent}`) } }, `Put all ${g.count} in`)), h('div.row.tight', rule.el, leaveBtn('mixed:' + g.key, after))));
   });
   return card('Same merchant, different categories', { sub: 'Fine for stores that sell many things; worth a look otherwise' },

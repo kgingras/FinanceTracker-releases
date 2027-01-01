@@ -74,11 +74,14 @@ export async function render(root, params) {
   let dragSec = null; // ...or the section, by its heading
   const closed = new Set(recall(FOLD_KEY, []));
   if (params.id) { const a = accts.find((x) => String(x.id) === params.id); if (a) closed.delete(a.section || a.type); }
+  const picked = new Set(); // account ids ticked for editing together
+  let lastPick = null; // for Shift-click
+  const bulkBar = h('div.bulk-bar-slot');
   drawTable();
   add(root, card(null, {}, h('div.table-wrap', table),
     h('p.small.muted', { style: { marginTop: '12px' } },
       'Drag an account to another section to list it there, or drag a section by its heading to move it. Sections only change where it’s listed: what an account counts toward depends on its type. '
-      + 'Debts (cards, loans, mortgage) show as negative.')));
+      + 'Debts (cards, loans, mortgage) show as negative. To change several accounts at once, tick them.')), bulkBar);
 
   // Arriving from Overview with ?id=: point at that account.
   if (params.id) {
@@ -90,8 +93,82 @@ export async function render(root, params) {
 
   function drawTable() {
     const range = nwRange(), from = rangeStart(range);
-    clear(table, h('thead', h('tr', h('th', 'Account'), h('th', 'Source'), h('th', 'Flags'), h('th', 'Updated'), h('th', RANGE_LABEL[range]), h('th.num', 'Balance'), h('th'))),
+    clear(table, h('thead', h('tr', h('th', h('div.pick-head', pickBox('all', 'Select every account', () => accts), 'Account')), h('th', 'Source'), h('th', 'Flags'), h('th', 'Updated'), h('th', RANGE_LABEL[range]), h('th.num', 'Balance'), h('th'))),
       groupAccounts(accts, customs, order).map((g, i, all) => sectionBody(g, from, range, all.map((x) => x.key), i)));
+    showPicked();
+  }
+
+  // ---- Ticking accounts, and changing the ticked ones together
+  function pickBox(id, label, list) {
+    const box = h('input.acct-pick', { type: 'checkbox', 'aria-label': label, dataset: { noprint: '', pick: String(id) },
+      on: { click: (e) => {
+        let ids = list().map((a) => a.id);
+        const shown = [...table.querySelectorAll('tr.acct-row:not(.hidden)')].map((tr) => Number(tr.dataset.id));
+        if (e.shiftKey && typeof id === 'number' && shown.includes(lastPick)) {
+          const [i, j] = [shown.indexOf(lastPick), shown.indexOf(id)].sort((x, y) => x - y);
+          ids = shown.slice(i, j + 1);
+        }
+        if (typeof id === 'number') lastPick = id;
+        for (const x of ids) if (box.checked) picked.add(x); else picked.delete(x);
+        showPicked();
+      } } });
+    box.accountsOf = list;
+    return box;
+  }
+  function showPicked() {
+    for (const box of table.querySelectorAll('.acct-pick')) {
+      const ids = box.accountsOf().map((a) => a.id), n = ids.filter((id) => picked.has(id)).length;
+      box.checked = n > 0 && n === ids.length;
+      box.indeterminate = n > 0 && n < ids.length;
+      box.disabled = !ids.length;
+    }
+    for (const tr of table.querySelectorAll('tr.acct-row')) tr.classList.toggle('sel', picked.has(Number(tr.dataset.id)));
+    if (!picked.size) { clear(bulkBar); return; }
+    clear(bulkBar, h('div.bulk-bar', { role: 'region', 'aria-label': 'Selected accounts' },
+      h('strong', `${picked.size} selected`),
+      h('button.btn.sm.primary', { on: { click: () => bulkForm() } }, icon('edit'), 'Edit them'),
+      h('button.btn.sm.ghost', { on: { click: () => { picked.clear(); showPicked(); } } }, 'Clear selection')));
+  }
+
+  // Every field starts at "Leave as it is"; only what's changed is sent.
+  async function bulkForm() {
+    const chosen = accts.filter((a) => picked.has(a.id));
+    const KEEP = { value: '', label: 'Leave as it is' };
+    const yesNo = () => select([KEEP, { value: '1', label: 'Yes' }, { value: '0', label: 'No' }], '');
+    const type = select([KEEP, ...typeOpts], '');
+    const where = !canMove ? null : select([KEEP, { value: '-', label: 'Its type’s section' },
+      ...(customs.length ? [{ group: 'Your sections', options: customs.map((s) => ({ value: s.id, label: s.name })) }] : []),
+      { group: 'Built in', options: typeOpts }], '');
+    const inst = input({ placeholder: 'Leave as it is' });
+    const owner = input({ placeholder: 'Leave as it is' });
+    const nw = yesNo(), ef = yesNo(), arch = yesNo();
+    const cf = select([KEEP, { value: 'auto', label: 'Automatic (by type)' }, { value: '1', label: 'Yes' }, { value: '0', label: 'No' }], '');
+    const prop = props.length ? select([KEEP, { value: 'none', label: 'None' }, ...props.filter((p) => !p.archived).map((p) => ({ value: p.id, label: p.name }))], '') : null;
+    const typeHint = h('span.muted.small');
+    type.addEventListener('change', () => { typeHint.textContent = TYPE_HINTS[type.value] || ''; });
+    const body = h('div.stack',
+      h('p.small.ink2', { style: { margin: 0 } }, chosen.map((a) => a.name).join(', ')),
+      h('div.form-grid', h('label.field', 'Type', type, typeHint), where ? field('Section on this page', where) : null,
+        field('Institution', inst), field('Owner', owner), field('Counts toward spending & income', cf),
+        field('Include in net worth', nw), field('Part of emergency fund', ef), field('Archived (hidden)', arch), prop ? field('Property', prop) : null));
+    const done = await modal(`Edit ${chosen.length} account${chosen.length === 1 ? '' : 's'}`, body, { actions: [{ label: 'Cancel', value: null },
+      { label: 'Apply to all', primary: true, enter: true, onClick: async () => {
+        const set = {};
+        if (type.value) set.type = type.value;
+        if (where?.value) set.section = where.value === '-' ? null : where.value;
+        if (inst.value.trim()) set.institution = inst.value.trim();
+        if (owner.value.trim()) set.owner = owner.value.trim();
+        if (nw.value) set.include_net_worth = nw.value === '1';
+        if (ef.value) set.emergency_fund = ef.value === '1';
+        if (arch.value) set.archived = arch.value === '1';
+        if (cf.value) set.in_cashflow = cf.value === 'auto' ? null : cf.value === '1';
+        if (prop?.value) set.area_id = prop.value === 'none' ? null : Number(prop.value);
+        if (!Object.keys(set).length) { toast('Change at least one thing', 'error'); return false; }
+        try { return await api.post('/accounts/bulk', { ids: chosen.map((a) => a.id), set }); } catch (e) { toast(e.message, 'error'); return false; }
+      } }] });
+    if (!done) return;
+    toast(`Updated ${done.count} account${done.count === 1 ? '' : 's'}. Recent changes can put them back.`);
+    invalidate(); go('/accounts' + (showArchived ? '?archived=1' : ''));
   }
 
   // `keys` = the sections on the page, `at` = this one's place among them.
@@ -125,9 +202,9 @@ export async function render(root, params) {
       b.dataset.step = name;
       return b;
     };
-    const head = h('tr.group-row.clickable', { draggable: canMove ? 'true' : null, on: { click: (e) => { if (!e.target.closest('button')) fold(); },
+    const head = h('tr.group-row.clickable', { draggable: canMove ? 'true' : null, on: { click: (e) => { if (!e.target.closest('button, input')) fold(); },
       dragstart: (e) => { if (e.target === head) startSectionDrag(e, g, head); }, dragend: endDrag } },
-      h('td', { colspan: 3 }, h('div.group-head', toggle, h('span', g.label), h('span.group-count', String(g.accts.length)),
+      h('td', { colspan: 3 }, h('div.group-head', pickBox(g.key, `Select every account in ${g.label}`, () => g.accts), toggle, h('span', g.label), h('span.group-count', String(g.accts.length)),
         canMove && keys.length > 1 ? h('span.group-move', step('chevron-up', 'Move up', at - 1, keys[at - 1]), step('chevron-down', 'Move down', at + 1, keys[at + 2] || null)) : null)),
       h('td', { colspan: 2 }, chg ? h('div.group-trend',
         h('span.num.group-change', { title: changeTitle(chg, live, range) }, changeText(chg.change, live)),
@@ -178,9 +255,9 @@ export async function render(root, params) {
       on: { click: (e) => { if (!e.target.closest('button, a, input')) detail(a); }, keydown: (e) => { if (e.key === 'Enter' && e.target === tr) detail(a); },
         dragstart: (e) => { if (e.target === tr) startDrag(e, a, tr); }, dragend: endDrag },
     },
-    h('td', h('span.acct-name', a.name),
+    h('td', h('div.acct-cell', pickBox(a.id, `Select ${a.name}`, () => [a]), h('div', h('span.acct-name', a.name),
       a.owner ? h('span.muted.small', ' · ' + a.owner) : null,
-      under ? h('div.small.muted', under) : null),
+      under ? h('div.small.muted', under) : null))),
     h('td', h('span.chip' + (srcCls ? '.' + srcCls : ''), icon(srcIcon), srcLabel)),
     h('td', h('div.row.tight',
       a.override_since ? h('span.chip.warn', { title: `Using the balance you typed in. It clears by itself when SimpleFIN sends a newer one.` }, icon('edit'), 'Manual override') : null,

@@ -468,10 +468,12 @@ function updateCard() {
         u.behind > 0 && !u.local_changes ? h('button.btn.primary', { on: { click: () => restartApp(true) } }, icon('down'), 'Update and restart') : null,
         h('button.btn' + (u.restart_needed && !(u.behind > 0) ? '.primary' : ''), { on: { click: () => restartApp(false) } }, icon('refresh'), 'Restart app'),
         u.can_update ? check : null),
-      u.mode === 'release' && u.notes ? h('div.callout', h('div.small.ink2', { style: { marginBottom: '4px' } }, `What’s new in ${u.latest}`), h('div', { style: { whiteSpace: 'pre-wrap' } }, u.notes)) : null,
+      u.failed ? h('div.callout.warn', h('p', h('b', `The update to ${u.failed.to} didn’t work. `), u.failed.reason || ''),
+        h('p.small', 'The old version was kept and your data is fine. Try again, or ', h('a', { href: u.release_url, target: '_blank', rel: 'noopener' }, 'download the installer yourself'), '.')) : null,
+      u.mode === 'release' && u.notes ? h('div.callout', h('div.small.ink2', { style: { marginBottom: '4px' } }, u.missed > 1 ? `What’s new in the ${u.missed} versions since yours` : `What’s new in ${u.latest}`), h('div', { style: { whiteSpace: 'pre-wrap' } }, u.notes)) : null,
       u.local_changes ? h('p.small.muted', 'This folder has changes that aren’t committed yet, so downloading is off here; Restart picks up whatever is on disk.') : null,
       h('p.small.muted', u.mode === 'release'
-        ? 'Updates download the new installer from GitHub and run it; your data stays where it is. The app checks every few hours by itself. Restarting saves to the backup folder first, like Quit, and this page reloads by itself.'
+        ? 'Updates come from GitHub and your data stays where it is. Most replace only the app’s own code; now and then one needs the full installer. If an update fails, the old version opens again. The app checks every few hours by itself. Restarting saves to the backup folder first, like Quit, and this page reloads by itself.'
         : 'Updates download only the app’s code from GitHub. Restarting saves to the sync folder first, like Quit, and this page reloads by itself. A plain refresh (F5) is enough when only the look of a page changed.'));
   };
   api.get('/update/check').then(draw, () => clear(box, h('p.muted', 'Couldn’t read the version.')));

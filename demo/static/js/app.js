@@ -37,7 +37,7 @@ export const PAGES = [
 
 // Must match config.APP_VERSION (a test checks). If the server reports another version, the app was
 // updated while it was running: the browser has the new pages but the server still runs the old code.
-export const UI_VERSION = '1.61.0';
+export const UI_VERSION = '1.63.0';
 
 const state = { retired: false, sf: null, uncategorized: 0, cleanup: 0, sync: null, serverVersion: null, syncing: false, newTx: 0 };
 const banner = h('div#banner');
@@ -223,6 +223,10 @@ function renderBanner() {
     // New code is on this PC but the running app is older: one click restarts it and reloads the page.
     box('.warn', h('span.grow', h('b', `Version ${up.on_disk || UI_VERSION} is ready. `), `Restart to finish updating (running ${state.serverVersion || up.running}). Until then some pages may show errors.`),
       h('button.btn.sm.primary', { on: { click: () => restartApp(false) } }, icon('refresh'), 'Restart now'));
+  } else if (up.failed && up.behind > 0) {
+    box('.warn', h('span.grow', h('b', `The update to ${up.failed.to} didn’t work. `), `${up.failed.reason || ''} You’re still on ${up.running}, and your data is fine.`),
+      up.failed.mode === 'installer' ? h('a.btn.sm', { href: up.release_url, target: '_blank', rel: 'noopener' }, 'Download it yourself') : null,
+      h('button.btn.sm.primary', { on: { click: () => restartApp(true) } }, icon('refresh'), 'Try again'));
   } else if (!up.dev && up.behind > 0 && !up.local_changes) {
     box('', h('span.grow', h('b', `Version ${up.latest || 'update'} is available. `), 'It downloads the new version from GitHub and restarts; your data stays as it is.'),
       h('button.btn.sm.primary', { on: { click: () => restartApp(true) } }, icon('down'), 'Update and restart'));
@@ -310,13 +314,14 @@ export async function restartApp(pull) {
   const msg = h('p.ink2', pull ? 'Downloading the latest version and restarting. This usually takes under a minute.' : 'Restarting with the new version. This takes a few seconds.');
   const screen = h('div.modal-back', h('div.modal', { role: 'alertdialog', 'aria-live': 'polite' },
     h('h2', h('span.row', h('span.spin-dot', { 'aria-hidden': 'true' }), pull ? 'Updating Finance Tracker' : 'Restarting Finance Tracker')), msg));
+  document.body.appendChild(screen); // first: the download and the trial run happen before the server answers
   try {
     await api.post('/update', { pull });
   } catch (e) {
+    screen.remove();
     toast(e.message, 'error');
     return;
   }
-  document.body.appendChild(screen);
   const ping = async () => { try { const r = await fetch('/api/ping', { cache: 'no-store' }); return r.ok ? (await r.json()).version : null; } catch { return null; } };
   const started = Date.now();
   let wentDown = false;
@@ -325,7 +330,7 @@ export async function restartApp(pull) {
     const v = await ping();
     if (!v) wentDown = true;
     if (v && (wentDown || v !== state.serverVersion)) { location.reload(); return; }
-    if (Date.now() - started > 150000) {
+    if (Date.now() - started > 300000) {
       clear(msg, 'It’s taking longer than usual. Open Finance Tracker from its shortcut; update.log in the data folder says what happened.');
       return;
     }

@@ -61,7 +61,7 @@ export function printableClone(node) {
     const o = oIn[i];
     if (!o) { x.remove(); return; }
     if (o.type === 'checkbox' || o.type === 'radio') {
-      if (o.closest('td.cb, th.cb')) x.remove(); else x.replaceWith(h('span.pr-val', o.checked ? '☑ ' : '☐ '));
+      if (o.closest('td.cb, th.cb') || o.dataset.noprint !== undefined) x.remove(); else x.replaceWith(h('span.pr-val', o.checked ? '☑ ' : '☐ '));
     } else if (o.type === 'range') x.remove();
     else if (o.type === 'date') x.replaceWith(h('span.pr-val', o.value ? fmt.date(o.value) : ''));
     else x.replaceWith(h('span.pr-val', o.value || ''));
